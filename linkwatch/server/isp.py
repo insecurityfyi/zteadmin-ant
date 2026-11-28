@@ -52,6 +52,11 @@ ALIASES = [
     (r"google fiber", "Google Fiber"),
     (r"viasat", "Viasat"),
     (r"hughes", "HughesNet"),
+    (r"zscaler", "Zscaler"),
+    (r"cloudflare", "Cloudflare"),
+    (r"netskope", "Netskope"),
+    (r"palo alto|prisma", "Palo Alto Prisma Access"),
+    (r"cato networks", "Cato Networks"),
 ]
 
 

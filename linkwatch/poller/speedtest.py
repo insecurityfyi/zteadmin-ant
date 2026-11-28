@@ -22,11 +22,14 @@ import time
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+
 from .ping import parse as parse_ping
 
 log = logging.getLogger("linkwatch.poller")
 
 BINARY = "librespeed-cli"
+TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"     # "ip=203.0.113.7" among other lines
 MDEV = re.compile(r"= [\d.]+/[\d.]+/[\d.]+/([\d.]+)")
 
 
@@ -80,6 +83,18 @@ def parse(text: str) -> dict[str, Any]:
             "bytes_received": int(rep.get("bytes_received") or 0),
             "public_ip": str(client.get("ip") or "")[:45] or None, "org": str(client.get("org") or "")[:120] or None,
             "server": {"name": str(server.get("name") or "")[:120], "url": str(server.get("url") or "")[:300]}}
+
+
+async def public_ip(source: str | None, url: str = TRACE_URL) -> str | None:
+    """The address this lane reaches the internet from, for servers that don't report it. Same source binding as the test."""
+    try:
+        transport = httpx.AsyncHTTPTransport(local_address=source) if source else None
+        async with httpx.AsyncClient(timeout=10, transport=transport) as http:
+            r = await http.get(url)
+        m = re.search(r"^ip=([0-9a-fA-F:.]+)$", r.text, re.MULTILINE)
+        return str(ipaddress.ip_address(m.group(1))) if m else None
+    except (httpx.HTTPError, ValueError, OSError):
+        return None
 
 
 async def icmp(host: str, source: str | None, count: int = 20) -> dict[str, Any] | None:
@@ -138,6 +153,8 @@ async def run(cfg: dict[str, Any], lane: dict[str, Any], trigger: str = "schedul
         return item
     host = urlparse(item["server"]["url"]).hostname or ""
     src = _source(lane.get("source"))
+    if not item.get("public_ip"):
+        item["public_ip"] = await public_ip(src)
     burst = await icmp(host, src) if host else None
     if burst and burst.get("rtt_ms") is not None:
         item.update(ping_ms=burst["rtt_ms"], jitter_ms=burst.get("jitter_ms"), loss_pct=burst["loss_pct"], latency_from="icmp")

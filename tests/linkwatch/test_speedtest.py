@@ -21,6 +21,26 @@ LIBRESPEED_JSON = json.dumps([{
     "share": ""}])
 
 
+ASNS = {"98.97.10.20": (14593, "SPACEX-STARLINK - SpaceX Services, Inc., US"),
+        "165.225.0.10": (22616, "ZSCALER-SJC - Zscaler, Inc., US"),
+        "203.0.113.8": (64500, "EXAMPLE-NET - Example Ltd, US")}
+
+
+@pytest.fixture(autouse=True)
+def fake_asn(monkeypatch):
+    """No real RIPEstat lookups in tests."""
+    from linkwatch.server import paths
+    calls = []
+
+    def fake(ip, timeout=4.0):
+        calls.append(ip)
+        asn, holder = ASNS.get(ip, (None, None))
+        return {"asn": asn, "holder": holder, "prefix": None}
+    monkeypatch.setattr(paths, "fetch_asn", fake)
+    monkeypatch.setattr(paths, "_backoff_until", 0.0)
+    return calls
+
+
 # ------------------------------------------------------------------ poller
 def test_command_and_parse(monkeypatch):
     monkeypatch.setattr(pst.shutil, "which", lambda b: f"/usr/local/bin/{b}")
@@ -159,11 +179,11 @@ def test_ingest_labels_by_isp_and_enforces_cap(tmp_path, monkeypatch):
     with db.session() as s:
         ingest_batch(s, 1, batch(result(now - 300, ip="203.0.113.8", org="AS1 Somebody"),          # range wins
                                  result(now - 200, ip="24.0.0.9", org="AS20115 Charter"),            # map
-                                 result(now - 100, lane="192.168.30.5")))                            # server's org: Starlink
+                                 result(now - 100, lane="192.168.30.5")))                            # network (AS): Starlink
     with db.session() as s:
         rows = s.scalars(select(SpeedTest).order_by(SpeedTest.ts)).all()
         assert [(r.isp, r.isp_source) for r in rows] == [("Brightspeed Fiber", "range"), ("Spectrum Business", "map"),
-                                                         ("Starlink", "speedtest")]
+                                                         ("Starlink", "network")]
         assert rows[2].bytes_used == 400_000_000 and rows[2].lane == "192.168.30.5"
         cfg = speedtest.poller_config(s, s.get(Poller, 1))
         assert cfg["lanes"][1]["budget_bytes"] == 100_000_000 and not cfg["lanes"][1].get("blocked")
@@ -237,3 +257,87 @@ def test_pages_settings_run_now_and_widget(logged_in, app, monkeypatch):
     assert "/ui/metrics/speedtest?metric=latency" in r.text and "This widget couldn" not in r.text
     r = logged_in.get("/?edit=1")
     assert r.status_code == 200 and 'name="poller_id"' in r.text
+
+
+# ------------------------------------------------------------------ provider labels from the address's network
+def test_provider_from_network_labels_and_relabel(tmp_path, monkeypatch, fake_asn):
+    db = make_db(tmp_path)
+    monkeypatch.setattr(speedtest, "map_isps", lambda s: {})
+    now = time.time()
+    with db.session() as s:            # the server reported no owner: the network lookup names the provider
+        ingest_batch(s, 1, batch(result(now - 300, ip="165.225.0.10", org=None), result(now - 200, ip="98.97.10.20", org=None),
+                                 result(now - 100, ip="192.0.2.50", org=None)))
+        rows = s.scalars(select(SpeedTest).order_by(SpeedTest.ts)).all()
+        assert [(r.isp, r.isp_source, r.asn) for r in rows] == [("Zscaler", "network", 22616), ("Starlink", "network", 14593),
+                                                                (speedtest.UNKNOWN, "", None)]
+        assert {u["ip"] for u in speedtest.unlabelled(s)} == {"165.225.0.10", "98.97.10.20", "192.0.2.50"}
+        ranges, asns, bad = speedtest.parse_labels("AS14593 = Starlink Satellite\n192.0.2.0/24 = Brightspeed Fiber\nnonsense")
+        assert ranges == [{"cidr": "192.0.2.0/24", "isp": "Brightspeed Fiber"}] and asns == [{"asn": 14593, "isp": "Starlink Satellite"}]
+        assert bad == ["nonsense"]
+        speedtest.save_labels(s, ranges, asns)
+        assert speedtest.relabel(s, only_unknown=False) == 2
+        rows = s.scalars(select(SpeedTest).order_by(SpeedTest.ts)).all()
+        assert [(r.isp, r.isp_source) for r in rows] == [("Zscaler", "network"), ("Starlink Satellite", "asn"),
+                                                         ("Brightspeed Fiber", "range")]
+        assert speedtest.labels_text(s) == "192.0.2.0/24 = Brightspeed Fiber\nAS14593 = Starlink Satellite"
+        assert [u["ip"] for u in speedtest.unlabelled(s)] == ["165.225.0.10"]
+    assert fake_asn.count("98.97.10.20") == 1          # cached after the first lookup
+
+
+def test_old_unknown_results_are_retried(tmp_path, monkeypatch):
+    db = make_db(tmp_path)
+    monkeypatch.setattr(speedtest, "map_isps", lambda s: {})
+    with db.session() as s:            # stored before network lookups existed
+        s.add(SpeedTest(poller_id=1, ts=utcnow(), ok=True, lane="default", public_ip="165.225.0.10", isp=speedtest.UNKNOWN))
+    with db.session() as s:
+        assert speedtest.relabel(s) == 1
+        assert s.scalar(select(SpeedTest)).isp == "Zscaler"
+
+
+def test_poller_finds_public_ip_when_server_omits_it(monkeypatch):
+    monkeypatch.setattr(pst, "available", lambda: True)
+    report = json.loads(LIBRESPEED_JSON)
+    report[0]["client"] = {}
+
+    class Proc:
+        returncode = 0
+
+        async def communicate(self):
+            return json.dumps(report).encode(), b""
+
+    async def fake_exec(*cmd, **kw):
+        return Proc()
+
+    async def fake_ip(source, url=pst.TRACE_URL):
+        return "165.225.0.10"
+
+    async def no_icmp(host, source, count=20):
+        return None
+    monkeypatch.setattr(pst.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(pst, "public_ip", fake_ip)
+    monkeypatch.setattr(pst, "icmp", no_icmp)
+    item = asyncio.run(pst.run({}, {"key": "default"}))
+    assert item["ok"] and item["public_ip"] == "165.225.0.10"
+
+
+def test_label_pages(logged_in, app, monkeypatch):
+    lw = app.state.lw
+    monkeypatch.setattr(speedtest, "map_isps", lambda s: {})
+    with lw.db.session() as s:
+        s.add(Poller(id=1, name="hq", key_hash="x", features=["speedtest"]))
+    with lw.db.session() as s:
+        ingest_batch(s, 1, batch(result(time.time() - 60, ip="165.225.0.10", org=None)))
+    r = logged_in.get("/speedtests")
+    assert r.status_code == 200 and "Provider labels" in r.text and "AS22616" in r.text and "Zscaler" in r.text
+    r = logged_in.post("/speedtests/labels/add", data={"target": "AS22616", "isp": "Zscaler ZIA"}, follow_redirects=True)
+    assert "1 result relabelled" in r.text
+    with lw.db.session() as s:
+        assert s.scalar(select(SpeedTest)).isp == "Zscaler ZIA"
+    r = logged_in.post("/speedtests/labels/add", data={"target": "165.225.0.10", "isp": "ZIA SJC"}, follow_redirects=True)
+    with lw.db.session() as s:
+        assert s.scalar(select(SpeedTest)).isp == "ZIA SJC" and ispmod.ranges(s) == [{"cidr": "165.225.0.10/32", "isp": "ZIA SJC"}]
+    r = logged_in.post("/speedtests/labels", data={"labels": "bogus line"}, follow_redirects=True)
+    assert "bogus line" in r.text
+    r = logged_in.post("/speedtests/labels", data={"labels": "AS22616 = Zscaler"}, follow_redirects=True)
+    assert "1 result relabelled" in r.text
+    assert logged_in.post("/speedtests/relabel", follow_redirects=True).status_code == 200

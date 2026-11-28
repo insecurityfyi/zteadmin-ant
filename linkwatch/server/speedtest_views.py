@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 
 from . import events, speedtest
+from .isp import parse_ranges, ranges as isp_ranges
 from .models import Poller, SpeedTest
 from .web import _who, back, flash, render, st
 
@@ -20,7 +21,13 @@ def _safe_next(url: str | None, default: str = "/speedtests") -> str:
 @router.get("/speedtests", response_class=HTMLResponse)
 def speedtest_page(request: Request, poller: int = 0, edit: int = 0):
     hub = st(request).hub
+    try:
+        with st(request).db.session() as s:
+            speedtest.relabel(s, budget=4)          # retry results still without a provider, a few lookups at a time
+    except Exception:  # noqa: BLE001 - the page must still open
+        pass
     with st(request).db.session() as s:
+        labels, unlabelled = speedtest.labels_text(s), speedtest.unlabelled(s)
         pollers = list(s.scalars(select(Poller).where(Poller.revoked.is_(False)).order_by(Poller.name)))
         isps = speedtest.isp_summary(s, poller or None, days=90)
         q = select(SpeedTest).order_by(SpeedTest.ts.desc()).limit(30)
@@ -49,7 +56,59 @@ def speedtest_page(request: Request, poller: int = 0, edit: int = 0):
     return render(request, "speedtests.html", {
         "pollers": pollers, "cards": cards, "isps": isps, "history": history, "names": names, "chosen": poller,
         "edit": edit, "intervals": speedtest.INTERVALS, "jitters": speedtest.JITTERS, "durations": speedtest.DURATIONS,
-        "max_lanes": speedtest.MAX_LANES, "metrics": speedtest.METRICS, "update_cmd": update_command()})
+        "max_lanes": speedtest.MAX_LANES, "metrics": speedtest.METRICS, "update_cmd": update_command(),
+        "labels": labels, "unlabelled": unlabelled})
+
+
+@router.post("/speedtests/labels")
+async def speedtest_labels(request: Request):
+    """Save the provider labels (IP ranges and AS numbers) and label every stored result again."""
+    form = await request.form()
+    ranges, asns, bad = speedtest.parse_labels(str(form.get("labels") or ""))
+    if bad:
+        flash(request, "These lines aren't 'IP or range = name' or 'AS number = name': " + "; ".join(bad[:5]), "warn")
+        return back("/speedtests#labels")
+    return _save_labels(request, ranges, asns)
+
+
+@router.post("/speedtests/labels/add")
+async def speedtest_label_add(request: Request):
+    """Quick label from the table of automatically labelled addresses: one address, or its whole network."""
+    form = await request.form()
+    name = str(form.get("isp") or "").strip()[:80]
+    target = str(form.get("target") or "").strip()
+    if not name or not target:
+        flash(request, "Type a provider name first.", "warn")
+        return back("/speedtests#labels")
+    with st(request).db.session() as s:
+        ranges = [r for r in isp_ranges(s)]
+        asns = [{"asn": a, "isp": n} for a, n in speedtest.asn_labels(s).items()]
+    if target.upper().startswith("AS") and target[2:].isdigit():
+        asns = [a for a in asns if a["asn"] != int(target[2:])] + [{"asn": int(target[2:]), "isp": name}]
+    else:
+        got, bad = parse_ranges(f"{target} = {name}")
+        if bad or not got:
+            flash(request, f"{target} isn't an IP address or range.", "warn")
+            return back("/speedtests#labels")
+        ranges = [r for r in ranges if r["cidr"] != got[0]["cidr"]] + got
+    return _save_labels(request, ranges, asns)
+
+
+def _save_labels(request: Request, ranges: list[dict], asns: list[dict]):
+    with st(request).db.session() as s:
+        speedtest.save_labels(s, ranges, asns)
+        changed = speedtest.relabel(s, budget=10, only_unknown=False)
+        events.log(s, "config", f"Provider labels changed by {_who(request)}", "info", username=_who(request))
+    flash(request, f"Provider labels saved. {changed} result{'s' if changed != 1 else ''} relabelled.")
+    return back("/speedtests#labels")
+
+
+@router.post("/speedtests/relabel")
+def speedtest_relabel(request: Request):
+    with st(request).db.session() as s:
+        changed = speedtest.relabel(s, budget=20, only_unknown=False)
+    flash(request, f"Looked up the providers again. {changed} result{'s' if changed != 1 else ''} changed.")
+    return back("/speedtests#labels")
 
 
 @router.post("/speedtests/{poller_id}/settings")
