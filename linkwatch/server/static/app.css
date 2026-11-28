@@ -342,3 +342,52 @@ body > .copyright{margin:0;padding:4px 12px;font-size:11px;flex:none}
 @media (max-width:760px){.topbar .search{min-width:0;flex:1 1 auto}.topbar .search form{flex:1 1 auto;min-width:0}.topbar .search input[type=search]{width:100%;min-width:60px}}
 .install-steps{margin:10px 0 14px;padding-left:20px;line-height:1.7}
 .install-steps svg{vertical-align:-3px}
+/* Help and user guide */
+.help-search{display:flex;gap:8px;align-items:center;margin:16px 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.help-search svg{color:var(--mute);flex:none}
+.help-search input[type=search]{flex:1 1 auto;border:0;background:transparent;font-size:16px;padding:6px 4px;min-width:0;box-shadow:none}
+.help-search input[type=search]:focus{outline:none}
+.help-search:focus-within{border-color:var(--accent)}
+.help-results{margin-bottom:16px;max-height:60vh;overflow:auto}
+.help-hit{display:block;padding:10px 12px;border-radius:8px;color:var(--ink);text-decoration:none;border:1px solid transparent}
+.help-hit:hover,.help-hit.cur{background:var(--soft);border-color:var(--line)}
+.help-hit b{color:var(--accent)}
+.help-hit .snip{display:block;color:var(--mute);font-size:13px;margin-top:2px}
+.help-hit mark{background:color-mix(in srgb,var(--accent) 28%,transparent);color:inherit;border-radius:2px;padding:0 1px}
+.help-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;margin-bottom:16px}
+.help-card{display:block;color:var(--ink);text-decoration:none;position:relative}
+.help-card:hover{border-color:var(--accent)}
+.help-card h3{margin:0 0 4px 30px;font:600 15px var(--display)}
+.help-card p{margin:0;color:var(--mute);font-size:13px}
+.help-card .n{position:absolute;left:16px;top:16px;font:600 12px var(--mono);color:var(--accent)}
+.help-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+.help-side{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;font-size:13px}
+.help-side .lbl{font:600 11px var(--body);text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:2px 0 6px}
+.help-side ul,.help-side ol{margin:0;padding-left:18px}
+.help-side ul{list-style:none;padding-left:0}
+.help-side li{margin:3px 0}
+.help-side .l3{padding-left:12px}
+.help-side a{color:var(--ink);text-decoration:none}
+.help-side a:hover,.help-side a[aria-current]{color:var(--accent)}
+.help-side a[aria-current]{font-weight:600}
+.help-side hr{border:0;border-top:1px solid var(--line);margin:10px 0}
+.help-doc{font-size:15px;line-height:1.65;max-width:none}
+.help-doc>*:first-child{margin-top:0}
+.help-doc h2{font:600 20px var(--display);margin:28px 0 8px;padding-top:6px;scroll-margin-top:12px}
+.help-doc h3{font:600 16px var(--display);margin:22px 0 6px;scroll-margin-top:12px}
+.help-doc p{margin:8px 0;max-width:80ch}
+.help-doc ul,.help-doc ol{padding-left:22px;max-width:80ch}
+.help-doc li{margin:3px 0}
+.help-doc code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.help-doc pre{background:var(--rail);color:#d6e3ea;border-radius:8px;padding:12px 14px;overflow-x:auto;font:12.5px/1.6 var(--mono)}
+.help-doc pre code{background:none;border:0;padding:0;color:inherit}
+.help-doc .tw{overflow-x:auto;margin:10px 0}
+.help-doc table{font-size:13.5px}
+.help-doc td,.help-doc th{vertical-align:top}
+.help-doc .note{background:var(--soft);border-left:4px solid var(--accent);border-radius:6px;padding:2px 14px;margin:14px 0}
+.help-doc .help-target{background:color-mix(in srgb,var(--accent) 16%,transparent);border-radius:6px;transition:background .6s}
+.help-pager{display:flex;justify-content:space-between;gap:10px;margin-top:28px;padding-top:14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.help-dl .actions{display:flex;gap:8px;flex-wrap:wrap}
+@media (max-width:900px){.help-layout{grid-template-columns:1fr}.help-side{position:static;max-height:none}}
+.help-cards>.p,.help-layout>.p{grid-column:auto}
+@media (max-width:900px){.help-side .ch-lbl,.help-side .help-chapters{display:none}}
