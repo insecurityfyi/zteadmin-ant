@@ -134,7 +134,10 @@ MAN
 (cd "$WORK" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs -d '\n' sha256sum > SHA256SUMS)
 
 mkdir -p "$OUT"
-NAME="viscon1-$(hostname -s)-$(date +%Y%m%d-%H%M)$([[ $FINAL == 1 ]] && echo -final)$([[ $NSS_ONLY == 1 ]] && echo -nss).tar"
+SUFFIX=""
+if [[ "$FINAL" == 1 ]]; then SUFFIX="-final"; fi
+if [[ "$NSS_ONLY" == 1 ]]; then SUFFIX="$SUFFIX-nss"; fi
+NAME="viscon1-$(hostname -s)-$(date +%Y%m%d-%H%M)$SUFFIX.tar"
 tar cf "$OUT/$NAME" -C "$WORK" .
 chown -R "$DEPLOY_USER": "$OUT"; chmod 700 "$OUT"; chmod 600 "$OUT/$NAME"
 echo
