@@ -240,7 +240,7 @@ def load_speedtest(s: Session, o: dict) -> dict:
     """Speed tests per ISP: the latest result and 7-day average for each, and one metric's history."""
     from . import speedtest
     metric = o.get("metric") if o.get("metric") in speedtest.METRICS else "download"
-    pid = _int(o.get("poller_id"))
+    pid = speedtest.effective_poller(s, _int(o.get("poller_id")))      # blank: the source-of-truth poller, if one is set
     isps = speedtest.isp_summary(s, pid)
     m = speedtest.METRICS[metric]
     return {"isps": isps, "metric": metric, "label": m[1], "unit": m[2], "poller_id": pid,
@@ -289,7 +289,7 @@ WIDGETS: dict[str, Widget] = {
                         [Opt("metric", "Graph", choices=tuple((k, v[1]) for k, v in SPEED_METRICS.items()),
                              default="download"),
                          Opt("chart", "Show graph", choices=(("", "Yes"), ("off", "No, table only"))),
-                         Opt("poller_id", "Poller", "poller")]),
+                         Opt("poller_id", "Poller (blank: the source of truth)", "poller")]),
     "device_table": Widget("Devices", 12, load_device_table, "Every device with status, site, poller, CPU, memory and last poll; searchable, a page at a time.",
                            [Opt("limit", "Rows per page", "number", default=10)]),
 }

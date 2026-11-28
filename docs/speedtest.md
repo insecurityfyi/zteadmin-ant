@@ -25,10 +25,16 @@ Open **Speed tests**, then **Settings** under a poller.
 | Run on a schedule | off | "Run now" works whether or not this is on. |
 | How often | every 6 hours | 1 to 24 hours. |
 | Random offset | ± 20 minutes | Moves each run a little so tests don't always land on the same minute. |
-| Lanes | one lane on the default route | Up to 4. See "Testing each ISP" below. |
+| Order | all lanes back to back | Or **take turns**: one lane per run, so with 3 lanes every 6 hours an ISP is tested every 2 hours and each ISP still once every 6 hours. Lanes never overlap either way. |
+| Lanes | the default route | Up to 4. Each binds to an interface (`ens192.20`), a source address, or `default`. Only the listed lanes are tested. See "Testing each ISP" below. |
+| Paused | off | Per lane: keeps its settings and history but stops testing it, including Run now. |
 | Length | 10 seconds per direction | 5 seconds is a light test for metered links. |
 | Monthly cap (GB) | none | Per lane. See "Data caps" below. |
 | Download only | off | Skips the upload half, which roughly halves the data used on asymmetric links. |
+
+**Source of truth:** above the poller list, pick the poller whose results the dashboard widget and the Speed tests
+page show by default. Other pollers keep testing, and you can still view their results with the poller filter (or the
+widget's Poller setting).
 
 The poller saves when it last ran, so restarting or updating it doesn't trigger an extra test. A poller that has never
 run a test starts its first one 2 to 15 minutes after the schedule is turned on.
@@ -64,10 +70,54 @@ name instead.
 
 A speed test only measures the WAN that the poller's traffic leaves by. With three WANs on the gateway (for example
 Brightspeed Fiber, Spectrum Business and Starlink Satellite on zlabcgwm), a single lane on the default route measures
-whichever WAN the gateway picks for it, usually the primary or the one load balancing chose. There are three ways to
+whichever WAN the gateway picks for it, usually the primary or the one load balancing chose. There are four ways to
 measure each ISP.
 
-### 1. One lane per WAN, routed by source address (recommended)
+### 1. One poller, one VLAN per ISP (source of truth)
+
+A single poller with a VLAN interface per ISP gives the cleanest results: each VLAN's traffic leaves by one WAN, and
+the poller binds each lane to its VLAN, so a test can't take another path.
+
+1. **Gateway.** Create a VLAN per ISP (for example VLAN 10, 20 and 30) and send each one out its WAN with a policy
+   route: on UniFi, *Settings > Routing > Policy-Based Routes*, source = that network, interface = that WAN. Leave
+   these networks out of any Zscaler tunnel or forwarding rule, so the tests measure the ISP itself. Turn on the kill
+   switch if you'd rather see a failed test than a result from a different WAN when one is down.
+2. **Switch.** Tag VLANs 10, 20 and 30 on the poller host's port.
+3. **Poller host.** Add a VLAN interface per ISP on the trunk NIC. Each needs an address and a gateway on its VLAN.
+   Give them a higher route metric than the main LAN connection, so the host's normal traffic (and the poller's
+   connection to VisCon1) keeps using the main LAN:
+
+   ```sh
+   nmcli con add type vlan con-name isp-brightspeed ifname ens192.10 dev ens192 id 10 \
+         ipv4.method auto ipv4.route-metric 210 ipv6.method disabled
+   nmcli con add type vlan con-name isp-spectrum ifname ens192.20 dev ens192 id 20 \
+         ipv4.method auto ipv4.route-metric 220 ipv6.method disabled
+   nmcli con add type vlan con-name isp-starlink ifname ens192.30 dev ens192 id 30 \
+         ipv4.method auto ipv4.route-metric 230 ipv6.method disabled
+   ```
+
+   Use `ipv4.method manual ipv4.addresses 10.0.20.5/24 ipv4.gateway 10.0.20.1` for static addresses. Keep the gateway:
+   a lane bound to an interface uses that interface's default route, and without one the test can't leave.
+   Check each path from the host:
+
+   ```sh
+   curl --interface ens192.20 -s https://www.cloudflare.com/cdn-cgi/trace | grep ip=
+   ```
+
+   Each should print an address of the right ISP.
+4. **Poller.** The poller container uses host networking, so it sees the VLAN interfaces directly. Binding to an
+   interface needs no extra capabilities on Linux 5.7 or later (CentOS Stream 9 runs 5.14). Update the poller so it
+   has interface binding.
+5. **VisCon1.** Open **Speed tests**, set this poller as the **Source of truth**, then in its **Settings**:
+   - Lane 1: `ens192.10`, ISP `Brightspeed Fiber`
+   - Lane 2: `ens192.20`, ISP `Spectrum Business`
+   - Lane 3: `ens192.30`, ISP `Starlink Satellite`, a monthly cap, 5-second tests, download only if you like
+   - Order: **take turns**, so the ISPs are tested one after another through the interval
+   - Turn on **Run on a schedule** and save, then press **Run this lane** on each to check it.
+
+Don't add a `default` lane on this poller if its normal route goes through Zscaler.
+
+### 2. One lane per WAN, routed by source address
 
 Give the poller host one extra address per WAN, and have the gateway route each address out its own WAN.
 
@@ -93,12 +143,12 @@ Give the poller host one extra address per WAN, and have the gateway route each 
 
 Source-address binding needs no extra container privileges.
 
-### 2. A poller per WAN
+### 3. A poller per WAN
 
 If the gateway can't route by source, run a small poller (a Raspberry Pi is enough) on a network segment or VLAN
 whose traffic always leaves by one WAN, and turn speed tests on for it.
 
-### 3. Use the default route and let the label follow
+### 4. Use the default route and let the label follow
 
 If you only care about whichever WAN is active, keep one lane with no ISP name. Each result is labelled by the public
 address it came from, so after a failover the results move to the backup ISP on the chart.

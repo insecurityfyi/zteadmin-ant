@@ -41,7 +41,11 @@ INTERVALS = {1: "Every hour", 2: "Every 2 hours", 3: "Every 3 hours", 4: "Every 
 JITTERS = {0: "None", 10: "± 10 minutes", 20: "± 20 minutes", 30: "± 30 minutes", 60: "± 1 hour"}
 DURATIONS = {5: "5 seconds (light)", 10: "10 seconds", 15: "15 seconds (librespeed default)"}
 DEFAULTS: dict[str, Any] = {"enabled": False, "interval_h": 6, "jitter_min": 20, "server_ids": [], "server_json": "",
-                            "lanes": [{"source": "", "isp": "", "duration": 10, "cap_gb": None, "no_upload": False}]}
+                            "cycle": "all",
+                            "lanes": [{"source": "", "isp": "", "duration": 10, "cap_gb": None, "no_upload": False, "off": False}]}
+CYCLES = {"all": "All lanes back to back, every interval", "rotate": "One lane at a time, taking turns across the interval"}
+SOURCE_SETTING = "speedtest_source_poller"   # poller id whose results the dashboard and page show by default
+IFNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,14}$")
 MAX_LANES = 4
 KEEP_DAYS = 400
 METRICS = {"download": ("download_mbps", "Download", "Mbps"), "upload": ("upload_mbps", "Upload", "Mbps"),
@@ -78,7 +82,8 @@ def read_form(form) -> tuple[dict[str, Any], list[str]]:
         return v if v in choices else default
 
     cfg: dict[str, Any] = {"enabled": form.get("enabled") is not None, "interval_h": pick("interval_h", INTERVALS, 6),
-                           "jitter_min": pick("jitter_min", JITTERS, 20)}
+                           "jitter_min": pick("jitter_min", JITTERS, 20),
+                           "cycle": form.get("cycle") if form.get("cycle") in CYCLES else "all"}
     ids = []
     for tok in re.split(r"[\s,]+", str(form.get("server_ids") or "").strip()):
         if not tok:
@@ -97,15 +102,16 @@ def read_form(form) -> tuple[dict[str, Any], list[str]]:
         src = str(form.get(f"lane{i}_source") or "").strip()
         label = str(form.get(f"lane{i}_isp") or "").strip()[:80]
         cap_raw = str(form.get(f"lane{i}_cap_gb") or "").strip()
-        used = i == 0 or src or label or cap_raw
-        if not used:
-            continue
+        if not (src or label or cap_raw):
+            continue                       # an empty row; "default" in the source tests the default route
         if src and src.lower() != "default":
             try:
                 src = str(ipaddress.ip_address(src))
             except ValueError:
-                problems.append(f"Lane {i + 1}: the source must be an IP address on the poller host, such as 192.168.20.5.")
-                continue
+                if not IFNAME.match(src):
+                    problems.append(f"Lane {i + 1}: the source must be an IP address on the poller host (192.168.20.5) "
+                                    "or an interface name (ens192.20).")
+                    continue
         else:
             src = ""
         key = src or "default"
@@ -124,7 +130,9 @@ def read_form(form) -> tuple[dict[str, Any], list[str]]:
                 cap = None
         dur = pick(f"lane{i}_duration", DURATIONS, 10)
         lanes.append({"source": src, "isp": label, "duration": dur, "cap_gb": cap,
-                      "no_upload": form.get(f"lane{i}_no_upload") is not None})
+                      "no_upload": form.get(f"lane{i}_no_upload") is not None, "off": form.get(f"lane{i}_off") is not None})
+    if lanes and all(ln["off"] for ln in lanes):
+        problems.append("Every lane is paused. Turn off scheduled tests instead, or un-pause a lane.")
     cfg["lanes"] = lanes or [dict(DEFAULTS["lanes"][0])]
     return cfg, problems
 
@@ -163,6 +171,8 @@ def poller_config(s: Session, poller: Poller) -> dict[str, Any]:
     used = month_usage(s, poller.id)
     lanes = []
     for ln in cfg["lanes"]:
+        if ln.get("off"):
+            continue                       # paused: not tested, not even by Run now
         key = lane_key(ln)
         out = {"key": key, "source": ln["source"] or None, "duration": ln["duration"], "no_upload": bool(ln["no_upload"])}
         if ln.get("cap_gb"):
@@ -172,7 +182,7 @@ def poller_config(s: Session, poller: Poller) -> dict[str, Any]:
                 out["blocked"] = True
                 out["blocked_reason"] = f"Monthly data cap of {float(ln['cap_gb']):g} GB reached"
         lanes.append(out)
-    return {"enabled": cfg["enabled"], "interval_h": cfg["interval_h"], "jitter_min": cfg["jitter_min"],
+    return {"enabled": cfg["enabled"], "interval_h": cfg["interval_h"], "jitter_min": cfg["jitter_min"], "cycle": cfg["cycle"],
             "server_ids": cfg["server_ids"], "server_json": cfg["server_json"], "lanes": lanes}
 
 
@@ -377,6 +387,22 @@ def prune(s: Session) -> None:
 
 
 # ------------------------------------------------------------------ views
+def source_poller(s: Session) -> int | None:
+    """The poller chosen as the source of truth for speed tests, if one is (and it still exists)."""
+    v = get_setting(s, SOURCE_SETTING) or ""
+    if not v.isdigit():
+        return None
+    p = s.get(Poller, int(v))
+    return p.id if p is not None and not p.revoked else None
+
+
+def effective_poller(s: Session, requested: int | None) -> int | None:
+    """Which poller's results to show: None or -1 means the source of truth (all pollers if none is set), 0 means all."""
+    if requested is None or requested < 0:
+        return source_poller(s)
+    return requested or None
+
+
 def isp_summary(s: Session, poller_id: int | None = None, days: int = 30) -> list[dict[str, Any]]:
     """Per ISP: the latest good result, the 7-day averages and how many tests, newest ISPs included only if seen in
     ``days``. Sorted by name, so colours stay put."""

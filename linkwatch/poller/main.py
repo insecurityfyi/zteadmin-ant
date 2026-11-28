@@ -636,8 +636,9 @@ class Poller:
         new = self.speedtest or {}
         if not new.get("enabled"):
             self.st_due = None
-        elif self.st_due is None or any(old.get(k) != new.get(k) for k in ("enabled", "interval_h", "jitter_min")):
-            self.st_due = speedtest.next_due(self.st_state().get("last_run"), float(new.get("interval_h") or 6),
+        elif self.st_due is None or any(old.get(k) != new.get(k) for k in ("enabled", "interval_h", "jitter_min", "cycle")) \
+                or len(old.get("lanes") or []) != len(new.get("lanes") or []):
+            self.st_due = speedtest.next_due(self.st_state().get("last_run"), speedtest.step_hours(new),
                                              float(new.get("jitter_min") or 0), time.time(), random.uniform)
             log.info("Speed tests every %sh; next in %d min", new.get("interval_h"), (self.st_due - time.time()) / 60)
         self.st_wake.set()
@@ -667,7 +668,13 @@ class Poller:
         self.st_running = True
         items = []
         try:
-            for lane in cfg.get("lanes") or [{"key": "default"}]:
+            lanes = cfg.get("lanes") or [{"key": "default"}]
+            if trigger == "schedule" and cfg.get("cycle") == "rotate" and len(lanes) > 1:
+                # one ISP per run, in turn: each lane is still tested once per interval, spread across it
+                turn = int(state.get("next_lane") or 0) % len(lanes)
+                state["next_lane"] = turn + 1
+                lanes = [lanes[turn]]
+            for lane in lanes:
                 key = str(lane.get("key") or "default")
                 if only is not None and key not in only:
                     continue
@@ -694,7 +701,7 @@ class Poller:
         state["last_bytes"] = last_bytes
         self.save_st_state(state)
         if trigger == "schedule" and cfg.get("enabled"):
-            self.st_due = speedtest.next_due(state["last_run"], float(cfg.get("interval_h") or 6),
+            self.st_due = speedtest.next_due(state["last_run"], speedtest.step_hours(cfg),
                                              float(cfg.get("jitter_min") or 0), time.time(), random.uniform)
         if items:
             batch = {"type": "results", "batch_id": new_batch_id(), "partial": True, "items": items}

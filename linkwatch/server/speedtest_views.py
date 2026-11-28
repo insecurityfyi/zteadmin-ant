@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from . import events, speedtest
 from .isp import parse_ranges, ranges as isp_ranges
+from .db import set_setting
 from .models import Poller, SpeedTest
 from .web import _who, back, flash, render, st
 
@@ -19,7 +20,7 @@ def _safe_next(url: str | None, default: str = "/speedtests") -> str:
 
 
 @router.get("/speedtests", response_class=HTMLResponse)
-def speedtest_page(request: Request, poller: int = 0, edit: int = 0):
+def speedtest_page(request: Request, poller: int = -1, edit: int = 0):
     hub = st(request).hub
     try:
         with st(request).db.session() as s:
@@ -28,6 +29,8 @@ def speedtest_page(request: Request, poller: int = 0, edit: int = 0):
         pass
     with st(request).db.session() as s:
         labels, unlabelled = speedtest.labels_text(s), speedtest.unlabelled(s)
+        source = speedtest.source_poller(s)
+        poller = speedtest.effective_poller(s, poller) or 0
         pollers = list(s.scalars(select(Poller).where(Poller.revoked.is_(False)).order_by(Poller.name)))
         isps = speedtest.isp_summary(s, poller or None, days=90)
         q = select(SpeedTest).order_by(SpeedTest.ts.desc()).limit(30)
@@ -56,7 +59,7 @@ def speedtest_page(request: Request, poller: int = 0, edit: int = 0):
     return render(request, "speedtests.html", {
         "pollers": pollers, "cards": cards, "isps": isps, "history": history, "names": names, "chosen": poller,
         "edit": edit, "intervals": speedtest.INTERVALS, "jitters": speedtest.JITTERS, "durations": speedtest.DURATIONS,
-        "max_lanes": speedtest.MAX_LANES, "metrics": speedtest.METRICS, "update_cmd": update_command(),
+        "max_lanes": speedtest.MAX_LANES, "cycles": speedtest.CYCLES, "source": source, "metrics": speedtest.METRICS, "update_cmd": update_command(),
         "labels": labels, "unlabelled": unlabelled})
 
 
@@ -148,12 +151,15 @@ async def speedtest_run(request: Request):
             q = q.where(Poller.id == pid)
         targets = [(p.id, p.name, "speedtest" in (p.features or []), speedtest.poller_config(s, p))
                    for p in s.scalars(q)]
-    sent, old, capped, offline = [], [], [], []
+    sent, old, capped, offline, paused = [], [], [], [], []
     for p_id, name, ok, cfg in targets:
         if not ok:
             old.append(name)
             continue
         lanes = [ln for ln in cfg["lanes"] if lane is None or ln["key"] == lane]
+        if lane is not None and not lanes:
+            paused.append(name)
+            continue
         if lanes and all(ln.get("blocked") for ln in lanes):
             capped.append(name)
             continue
@@ -167,6 +173,8 @@ async def speedtest_run(request: Request):
         flash(request, f"{', '.join(capped)}: this month's data cap is used up, so no test was started.", "warn")
     if old:
         flash(request, f"{', '.join(old)} can't run speed tests yet. Update the poller first.", "warn")
+    if paused:
+        flash(request, f"That lane is paused on {', '.join(paused)}. Un-pause it in the poller's speed test settings first.", "warn")
     if offline:
         flash(request, f"{', '.join(offline)} {'is' if len(offline) == 1 else 'are'} not connected right now.", "warn")
     if not targets:
@@ -175,6 +183,21 @@ async def speedtest_run(request: Request):
 
 
 @router.get("/ui/metrics/speedtest", include_in_schema=False)
-def speedtest_series(request: Request, metric: str = "download", range: str = "7d", poller: int = 0):
+def speedtest_series(request: Request, metric: str = "download", range: str = "7d", poller: int = -1):
     with st(request).db.session() as s:
-        return speedtest.series(s, metric, range, poller or None)
+        return speedtest.series(s, metric, range, speedtest.effective_poller(s, poller))
+
+
+@router.post("/speedtests/source")
+async def speedtest_source(request: Request):
+    """Choose the poller whose results the dashboard widget and this page show by default."""
+    form = await request.form()
+    raw = str(form.get("poller_id") or "")
+    with st(request).db.session() as s:
+        p = s.get(Poller, int(raw)) if raw.isdigit() else None
+        set_setting(s, speedtest.SOURCE_SETTING, str(p.id) if p else "")
+        events.log(s, "config", f"Speed test source of truth set to {p.name if p else 'every poller'} by {_who(request)}",
+                   "info", username=_who(request))
+        msg = f"{p.name} is now the source of truth for speed tests." if p else "Speed test results now come from every poller."
+    flash(request, msg)
+    return back("/speedtests")
