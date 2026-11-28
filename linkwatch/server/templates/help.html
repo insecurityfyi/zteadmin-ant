@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ chapter.title ~ ' · Help' if chapter else 'Help' }}{% endblock %}
+{% block content %}
+<div class="head"><div>{% if chapter %}<div class="crumb"><a href="/help">Help</a></div>{% endif %}
+  <h1>{{ chapter.title if chapter else 'Help and user guide' }}</h1>
+  <p>{{ chapter.summary if chapter else 'How to use every part of ' ~ app_name ~ '. Search the whole guide, browse the chapters, or download it to keep.' }}</p></div>
+  <div class="actions">
+    <a class="btn" href="/help/download/{{ file_stem }}.pdf" download>Download PDF</a>
+    <a class="btn" href="/help/download/{{ file_stem }}.html" download>Download HTML</a>
+  </div></div>
+
+<form class="help-search" method="get" action="/help" role="search" data-help-search>
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+  <input type="search" name="q" value="{{ q }}" placeholder="Search help, for example: speed test lanes, VLAN, source of truth" aria-label="Search help" autocomplete="off" data-help-q {% if not chapter %}autofocus{% endif %}>
+  <button class="btn pri" type="submit">Search</button>
+</form>
+<div class="help-results p" data-help-results {% if not q %}hidden{% endif %} aria-live="polite">
+  {% if q %}
+  <div class="ph"><h2>{{ results|length }} result{{ '' if results|length == 1 else 's' }} for “{{ q }}”</h2></div>
+  {% for r in results %}
+    <a class="help-hit" href="/help/{{ r.c }}{{ '#' ~ r.a if r.a else '' }}"><b>{{ r.t }}</b>{% if r.a %}<span class="dim"> · {{ r.ct }}</span>{% endif %}<span class="snip">{{ r.snippet }}</span></a>
+  {% else %}
+    <p class="dim">Nothing matches. Try fewer or different words, or browse the chapters below.</p>
+  {% endfor %}
+  {% endif %}
+</div>
+
+{% if chapter %}
+<div class="help-layout">
+  <aside class="help-side p" aria-label="Help chapters">
+    {% if chapter.toc %}<div class="lbl">On this page</div>
+    <ul class="help-toc">{% for lvl, a, t in chapter.toc %}<li class="l{{ lvl }}"><a href="#{{ a }}">{{ t }}</a></li>{% endfor %}</ul><hr class="ch-lbl">{% endif %}
+    <div class="lbl ch-lbl">Chapters</div>
+    <ol class="help-chapters">{% for c in chapters %}<li><a href="/help/{{ c.slug }}" {% if c.slug == chapter.slug %}aria-current="page"{% endif %}>{{ c.title }}</a></li>{% endfor %}</ol>
+  </aside>
+  <article class="help-doc p">
+    {{ body|safe }}
+    <nav class="help-pager">
+      {% if prev %}<a class="btn" href="/help/{{ prev.slug }}">← {{ prev.title }}</a>{% else %}<span></span>{% endif %}
+      {% if next %}<a class="btn" href="/help/{{ next.slug }}">{{ next.title }} →</a>{% endif %}
+    </nav>
+  </article>
+</div>
+{% else %}
+<div class="help-cards">
+  {% for c in chapters %}
+  <a class="help-card p" href="/help/{{ c.slug }}"><span class="n">{{ c.number }}</span><h3>{{ c.title }}</h3><p>{{ c.summary }}</p></a>
+  {% endfor %}
+</div>
+<div class="p help-dl">
+  <div class="ph"><h2>Download the user guide</h2></div>
+  <p class="help" style="margin-top:0">The whole guide as one file to keep, print or send. Both are generated from the same text as these pages, so they always match this version of {{ app_name }} (v{{ version }}{% if build != "dev" %}, build {{ build[:7] }}{% endif %}).</p>
+  <div class="actions"><a class="btn pri" href="/help/download/{{ file_stem }}.pdf" download>Download PDF</a>
+    <a class="btn" href="/help/download/{{ file_stem }}.html" download>Download HTML</a>
+    <a class="btn" href="/help/download/{{ file_stem }}.html?inline=1" target="_blank" rel="noopener">Open printable version</a></div>
+</div>
+{% endif %}
+<script src="/static/help.js?v={{ asset_version }}" defer></script>
+{% endblock %}
