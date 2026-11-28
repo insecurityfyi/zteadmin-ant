@@ -4,6 +4,19 @@
 {% if c %}<span class="{{ 'okc' if c.state == 'ok' else ('bad' if c.state == 'failed' else 'wa') }}"><b>{{ cmd_kinds.get(c.kind, c.kind) }}</b> {{ {'ok': 'passed', 'failed': 'failed', 'pending': 'in progress…'}[c.state] }}</span>
 <span class="sub">· {{ c.username or 'someone' }}, {{ (c.finished_at or c.requested_at)|ago }}</span>{% if c.detail %}<br><span class="sub">{{ c.detail }}</span>{% endif %}{% endif %}
 {%- endmacro %}
+{% macro group_form(action, g, pollers, button) -%}
+<form method="post" action="{{ action }}" class="stack" style="margin-top:8px">
+  <div style="display:flex;gap:10px;flex-wrap:wrap">
+    <label class="f" style="flex:2;min-width:180px">Name<input type="text" name="name" value="{{ g.name if g else '' }}" maxlength="120" required placeholder="HQ"></label>
+    <label class="f" style="flex:1;min-width:140px">Fail over after (seconds)<input type="number" name="failover_s" min="30" max="3600" value="{{ g.failover_s if g else failover_default }}"></label>
+  </div>
+  <div><span class="sub">Members</span><div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px">
+    {% for p in pollers if not p.revoked %}<label class="chk"><input type="checkbox" name="member_ids" value="{{ p.id }}" {% if g and p.group_id == g.id %}checked{% endif %}> {{ p.name }}{% if p.group_id and (not g or p.group_id != g.id) %} <span class="dim">(in {{ group_names.get(p.group_id, 'another group') }})</span>{% endif %}</label>{% endfor %}
+  </div></div>
+  <label class="chk"><input type="checkbox" name="adopt"> Also move the devices and local APIs assigned straight to these pollers into the group</label>
+  <div><button class="btn sm pri" type="submit">{{ button }}</button></div>
+</form>
+{%- endmacro %}
 {% block content %}
 <div class="head"><div><h1>Pollers</h1><p>A poller runs on your local network, polls devices over SNMP, ping and local APIs, and sends results out to this server over HTTPS. Nothing connects in to your network.</p></div>
   <form method="post" action="/pollers/token"><button class="btn pri" type="submit">Add poller</button></form></div>
@@ -35,11 +48,30 @@
   <span class="help" style="flex-basis:100%;margin:0"><b>Reload config</b> sends each poller its devices, credentials and probes again and checks it holds what it was sent. <b>Update</b> has the poller's host pull the latest image and restart it, then confirms the version it reconnects with (needs the update helper the install script adds). Results show on each poller.</span>
 </form>
 {% endif %}
+{% if admin %}
+<div class="p" id="groups" style="margin-bottom:14px"><div class="ph"><h2>Poller groups</h2><span class="sub">High availability: pollers in a group share the polling and take over from each other</span></div>
+  <p class="help" style="margin-top:0">Put two or three pollers at the same site in a group, then pick the group instead of a single poller on a device or local API. Its devices are shared evenly across the members. If a member stops checking in for longer than the failover time, its devices and local APIs move to the members that are still connected and are polled straight away; the move is in the event log and raises the <b>Poller group failover</b> alert. When it comes back it takes its share of devices again. Path probes, speed tests and discovery scans stay on the poller they were set up on. <a href="/help/pollers#poller-groups-and-failover">How poller groups work</a>.</p>
+  {% for g in groups %}
+  <div style="border-top:1px solid var(--line);padding:10px 0">
+    <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b>{{ g.name }}</b>
+      <span class="sub">{{ g.devices }} device{{ 's' if g.devices != 1 else '' }} · {{ g.integrations }} local API{{ 's' if g.integrations != 1 else '' }} · fails over after {{ g.failover_s }} s</span></div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px">{% for m in g.members %}<span><span class="dot {{ 'd-up' if m.live else 'd-down' }}"></span> {{ m.name }}{% if m.failed %} <span class="bad">failed over</span>{% elif not m.live %} <span class="wa">offline</span>{% endif %} <span class="dim">({{ counts.get(m.id, 0) }} devices)</span></span>{% else %}<span class="wa">No members yet: tick pollers below.</span>{% endfor %}</div>
+    {% if g.members|length == 1 %}<p class="help wa" style="margin:4px 0 0">A group with one member has nothing to fail over to. Add a second poller at this site.</p>{% endif %}
+    <details style="margin-top:6px"><summary class="sub" style="cursor:pointer">Edit</summary>
+      {{ group_form("/pollers/groups/" ~ g.id, g, pollers, "Save") }}
+      <form class="inline" method="post" action="/pollers/groups/{{ g.id }}/delete" onsubmit="return this.querySelector('[name=c]').checked" style="margin-top:8px"><label class="chk"><input type="checkbox" name="c"> Confirm</label> <button class="btn sm danger" type="submit">Delete group</button> <span class="help">Each device stays on the poller polling it now, without failover.</span></form>
+    </details>
+  </div>
+  {% endfor %}
+  <details style="margin-top:8px" {% if not groups %}open{% endif %}><summary class="sub" style="cursor:pointer">New poller group</summary>
+    {{ group_form("/pollers/groups", none, pollers, "Create group") }}</details>
+</div>
+{% endif %}
 <div class="grid">
 {% for p in pollers %}
   {% set live = p.id in connected %}
   <div class="p c6" data-poller="{{ p.id }}"><div class="ph" style="margin-bottom:8px"><div><h2 style="display:flex;align-items:center;gap:8px">{% if admin and not p.revoked %}<input type="checkbox" name="poller_ids" value="{{ p.id }}" form="bulk" class="pick" data-live="{{ 1 if live else 0 }}" aria-label="Select {{ p.name }}">{% endif %}<span class="dot {{ 'd-up' if live else ('d-off' if p.revoked or not p.last_seen else 'd-down') }}"></span>{{ p.name }}</h2>
-      <div class="sub">{{ 'Revoked' if p.revoked else ('Connected' if live else ('Waiting for first connection' if not p.last_seen else 'Offline, last seen ' ~ (p.last_seen|ago))) }}</div></div>
+      <div class="sub">{% if p.group_id %}<span class="tag" title="Shares polling with the other members of this group">group {{ group_names.get(p.group_id, '?') }}</span> {% endif %}{{ 'Revoked' if p.revoked else ('Connected' if live else ('Waiting for first connection' if not p.last_seen else 'Offline, last seen ' ~ (p.last_seen|ago))) }}</div></div>
       <span>{% if p.version %}<span class="tag" title="{{ 'Build ' ~ p.build if p.build else '' }}">v{{ p.version }}{% if p.build and p.build != 'dev' %} · {{ p.build[4:11] if p.build.startswith('sha-') else p.build }}{% endif %}</span>{% endif %}
       {% set missing = poller_kinds|reject('in', p.integrations or [])|list %}
       {% if p.last_seen and missing %}<span class="tag" style="color:var(--warn);border-color:var(--warn)" title="Its image doesn't support: {{ missing|join(', ') }}">update available</span>{% endif %}</span></div>

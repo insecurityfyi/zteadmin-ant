@@ -15,6 +15,10 @@ One poller comfortably handles about 150 devices at a 5-minute interval. Add a
 second poller for another site, or if the *Last cycle* time on the Pollers
 page gets close to the interval.
 
+For high availability, put two or three pollers at a site in a **poller
+group**: they share the site's devices and take over from each other. See
+[High availability: poller groups](#high-availability-poller-groups).
+
 ## How it connects
 
 1. On first start it posts the one-time enrollment token to
@@ -100,6 +104,64 @@ container can't write). Run the install script again, or fix it by hand:
 d=$(podman volume inspect -f '{{.Mountpoint}}' linkwatch-poller)/control
 sudo chown 10001:10001 "$d" && sudo chcon -R --reference="$(dirname "$d")" "$d"
 ```
+
+## High availability: poller groups
+
+Two or three pollers at the same site can share the polling and stand in for
+each other. On the Pollers page, under **Poller groups**, create a group, tick
+its members and set **Fail over after** (90 s by default, 30 to 3600 s). Tick
+*Also move the devices and local APIs assigned straight to these pollers into
+the group* to bring the members' existing devices in. After that, pick the
+group instead of a single poller on a device, a CSV import or a poller-run
+integration (the picker lists groups first). A scan run by a member adds the
+devices it finds to the group. A poller is in at most one group.
+
+Every member must be able to reach all of the group's devices and local APIs,
+so put them on the same networks, but on different hosts (ideally different
+hypervisors or power feeds).
+
+**How it works.** `Device.poller_id` (and `Integration.poller_id`) keeps
+meaning "the poller doing this now"; `group_id` records the group. The server
+(`linkwatch/server/groups.py`) re-checks every group every 15 seconds and after
+every change:
+
+* The group's enabled devices are spread evenly over the members, keeping each
+  device where it is when that member isn't over its share, so little moves.
+* A member that has been disconnected for less than the failover time keeps its
+  devices, so a restart or an Update doesn't reshuffle anything. After a server
+  restart every poller gets the full failover time to reconnect first.
+* Once a member has been gone longer than the failover time, its devices and
+  local APIs move to the members that are connected. They get new config
+  straight away plus a *poll now* for each moved device, so the gap is about the
+  failover time plus up to 15 s. A local API moves to a member whose image
+  supports that integration where there is one.
+* The move is written to the event log, and the **Poller group failover** alert
+  (built-in rule, warning) stays open until the member is back.
+* When the member reconnects it gets its share of devices back. Local APIs stay
+  put, so a flapping poller doesn't move them back and forth.
+* If no member is connected nothing moves: there is nowhere to move to, and the
+  *Poller offline* alerts already cover it.
+
+Spooled results from a member that was offline are still accepted for its old
+devices when they are newer than the last result stored, so a batch that was in
+flight during the failover isn't lost, but old data never overwrites newer.
+Older pollers need no update: failover only uses the existing config and
+*poll now* messages.
+
+**What stays pinned to one poller:**
+
+| Feature | Behaviour in a group |
+| --- | --- |
+| Path probes | Run from the pollers picked on the probe. Pick two members to keep measuring if one goes. |
+| Speed tests | Use one host's own WAN interfaces and stay on that poller. Each member keeps its own schedule. |
+| Discovery scans | Run on the poller chosen for the scan. |
+| SSH / remote desktop to a device | Go through whichever member polls the device now. An open session ends if its poller goes offline. |
+| SSH / RDP box on a poller's card | Always that poller. |
+| Proxmox and Synology actions | Go through whichever member runs that integration now. |
+| Zscaler Cloud NSS log intake | Goes straight to the server, not through a poller, so it is unaffected. |
+
+Deleting a group leaves every device on the member polling it now, assigned
+to that poller directly. The group's event log entries and alerts are kept.
 
 ## Poller names
 

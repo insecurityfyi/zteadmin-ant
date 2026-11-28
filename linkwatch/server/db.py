@@ -24,6 +24,7 @@ DEFAULT_RULES = [
     ("storage_full", "Storage nearly full", "A disk or flash volume is fuller than the threshold (%)", "warn", 90, 1),
     ("integration_failed", "Integration failing", "An API integration could not sync", "warn", None, 1),
     ("poller_offline", "Poller offline", "A poller has not been heard from for three poll intervals", "crit", None, 1),
+    ("poller_group_failover", "Poller group failover", "A member of a poller group is offline and the others are polling its devices", "warn", None, 1),
     ("path_loss", "Path loss", "Packet loss to a path probe's target above the threshold (%)", "warn", 20, 2),
     ("path_latency", "Path latency", "Average latency to a path probe's target above the threshold (ms)", "warn", 150, 3),
     ("wifi_low_rssi", "Wi-Fi weak signal", "A wireless client's signal is below the threshold (dBm) for the poll count. -67 dBm or better is good", "warn", -75, 3),

@@ -167,6 +167,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     templates.env.globals.update(help_for=context_slug)
     templates.env.globals.update(version=__version__, build=BUILD, asset_version=asset_version(), public_url=config.public_url, update_command=gateway.update_command)
     state = AppState(config, db, vault, notifier, hub, templates)
+    hub.app_state = state
 
     sync_admin_from_env(db, config.admin_password)
     with db.session() as s:
@@ -183,9 +184,12 @@ def create_app(config: Config | None = None) -> FastAPI:
         if config.background:
             from .jobs import background
             task = asyncio.create_task(background(state))
+            from .groups import watch as group_watch
+            group_task = asyncio.create_task(group_watch(state))
         yield
         if task:
             task.cancel()
+            group_task.cancel()
 
     app = FastAPI(title=APP_NAME, version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None,
                   openapi_url="/api/openapi.json")

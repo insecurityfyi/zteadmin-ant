@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from . import events
 from .alerts import Alerter
-from .models import (Device, DeviceMetric, Integration, IntegrationMetric, Neighbor, Port, PortMetric, ProcessedBatch, Sensor,
+from .models import (Device, DeviceMetric, Integration, IntegrationMetric, Neighbor, Poller, Port, PortMetric, ProcessedBatch, Sensor,
                      SensorMetric, Site, utcnow)
 
 COUNTER32 = 2**32
@@ -57,11 +57,23 @@ def counter_delta(new: float | None, old: float | None, bits: int = 64) -> float
 
 
 # ---------------------------------------------------------------- devices
+def _group_mate(s: Session, group_id: int | None, poller_id: int) -> bool:
+    """True when ``poller_id`` is in poller group ``group_id``: results it sent just before a failover still count."""
+    if not group_id:
+        return False
+    p = s.get(Poller, poller_id)
+    return p is not None and p.group_id == group_id
+
+
 def ingest_device(s: Session, alerter: Alerter, poller_id: int, item: dict[str, Any]) -> Device | None:
     dev = s.get(Device, int(item.get("device_id") or 0))
-    if dev is None or dev.poller_id != poller_id:
+    if dev is None:
         return None
     ts = from_epoch(item.get("ts"))
+    if dev.poller_id != poller_id:
+        # moved to another member of its group: take results it sent on the way, but never older than what we have
+        if not _group_mate(s, dev.group_id, poller_id) or (dev.last_polled and ts <= dev.last_polled):
+            return None
     dev.last_polled = ts
     has_snmp = dev.snmp_profile_id is not None
     ping = item.get("ping") or None

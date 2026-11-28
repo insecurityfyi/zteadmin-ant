@@ -13,7 +13,8 @@ so they stay inside your network.
 
 1. Open **Integrations > Manage integrations** (or **Connect an integration** if there are none yet).
 2. Under **Add an integration**, pick the platform. Each card says whether it runs on a poller or the server.
-3. Fill in the address and API credentials. For on-site platforms choose the **Poller** that can reach it, and untick
+3. Fill in the address and API credentials. For on-site platforms choose the **Poller** that can reach it (or a
+   [poller group](pollers.md#poller-groups-and-failover), so another member runs it if that poller goes offline), and untick
    **Verify TLS** if it uses a self-signed certificate.
 4. Leave **Allow control actions** off unless you want admins to change things on that platform from VisCon1
    (offered for Proxmox, Synology, Zscaler AI policy and Endpoint AI).

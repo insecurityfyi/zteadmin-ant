@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_poller_pick.html" import poller_options %}
 {% block title %}{{ 'Edit ' ~ device.hostname if device else 'Add device' }}{% endblock %}
 {% block content %}
 {% set v = form or {} %}
@@ -18,7 +19,7 @@
     <label class="f">Site<input type="text" name="site" id="site" list="sites" value="{{ v.site or (device.site.name if device and device.site else '') }}"><small>Pick an existing site or type a new one.</small></label>
   </div>
   <div class="row2">
-    <label class="f">Poller<select name="poller_id" id="poller_id" required>{% if not pollers %}<option value="">Install a poller first</option>{% endif %}{% for p in pollers %}<option value="{{ p.id }}" {% if (v.poller_id|string) == (p.id|string) or (device and device.poller_id == p.id) %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+    <label class="f">Poller<select name="poller_id" id="poller_id" required>{% if not pollers %}<option value="">Install a poller first</option>{% endif %}{{ poller_options(pollers, poller_groups, (v.poller_id|string) if v.poller_id else poller_choice) }}</select></label>
     <label class="f">SNMP credentials<select name="snmp_profile_id" id="snmp_profile_id"><option value="">None (ping only)</option>{% for p in profiles %}<option value="{{ p.id }}" {% if (v.snmp_profile_id|string) == (p.id|string) or (device and device.snmp_profile_id == p.id) %}selected{% endif %}>{{ p.name }} (v{{ p.version }})</option>{% endfor %}</select><small><a href="/settings#snmp">Manage SNMP credentials</a></small></label>
   </div>
   <label class="chk"><input type="checkbox" name="ping" id="ping" {% if (device.ping if device else True) %}checked{% endif %}> Ping it every cycle</label>

@@ -6,6 +6,7 @@ import json
 import logging
 import secrets
 import shlex
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -58,6 +59,7 @@ MAX_TUNNELS_PER_POLLER = 8
 class Hub:
     def __init__(self, db, vault, notifier, default_interval: int):
         self.db, self.vault, self.notifier = db, vault, notifier
+        self.app_state = None        # set by create_app; groups.check_groups needs the whole state
         self.default_interval = default_interval
         self.conns: dict[int, WebSocket] = {}
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -70,6 +72,30 @@ class Hub:
         # update requests waiting for the poller host's helper to report back (see poller_cmds.run_update)
         self.update_waiters: dict[str, tuple[int, asyncio.Future]] = {}
         self.cmd_tasks: set[asyncio.Task] = set()
+        # when each poller's connection went away (monotonic seconds), for poller group failover (see groups.py).
+        # A poller that hasn't connected since this process started counts as gone since the start, so a server
+        # restart gives every poller the full failover time to reconnect before anything moves.
+        self.started = time.monotonic()
+        self.lost_at: dict[int, float] = {}
+        self.group_failed: dict[int, set[int]] = {}     # group id -> members currently failed over (groups.py)
+
+    def down_for(self, poller_id: int) -> float:
+        """Seconds since this poller was last connected (0 while it is connected)."""
+        if poller_id in self.conns:
+            return 0.0
+        return time.monotonic() - self.lost_at.get(poller_id, self.started)
+
+    def regroup(self, group_id: int | None = None) -> None:
+        """Re-share a poller group's devices now, after a change on the Pollers, device or integration pages.
+
+        Call it from a sync handler (thread pool) after the change is committed."""
+        if self.app_state is None:
+            return
+        from .groups import check_groups
+        try:
+            check_groups(self.app_state, group_id)
+        except Exception:
+            log.exception("Could not re-share poller group %s", group_id)
 
     def interval(self, s) -> int:
         try:
@@ -133,20 +159,23 @@ class Hub:
             return {"type": "config", "interval": self.interval(s), "devices": devices, "integrations": integrations,
                     "probes": poller_probes(s, poller_id), "speedtest": poller_config(s, poller) if poller else None}
 
-    async def push_config(self, poller_id: int) -> None:
+    async def push_config(self, poller_id: int, poll_now: list[int] | None = None) -> None:
         ws = self.conns.get(poller_id)
         if ws is None:
             return
         cfg = await asyncio.to_thread(self.build_config, poller_id)
         try:
             await ws.send_text(json.dumps(cfg))
+            # devices it just took over from another member of its group: poll them now, not at its next cycle
+            for dev_id in (poll_now or [])[:2000]:
+                await ws.send_text(json.dumps({"type": "poll_now", "device_id": dev_id}))
         except Exception:
             pass
 
-    def push_config_soon(self, poller_id: int | None) -> None:
+    def push_config_soon(self, poller_id: int | None, poll_now: list[int] | None = None) -> None:
         """Callable from sync request handlers (thread pool)."""
         if poller_id and self.loop and poller_id in self.conns:
-            asyncio.run_coroutine_threadsafe(self.push_config(poller_id), self.loop)
+            asyncio.run_coroutine_threadsafe(self.push_config(poller_id, poll_now), self.loop)
 
     def push_all_soon(self) -> None:
         """Send fresh config to every connected poller (after a change that affects all of them)."""
@@ -360,6 +389,7 @@ class Hub:
     def _discovery(self, poller_id: int, msg: dict) -> None:
         if self._discovery_update(poller_id, msg):
             self.push_config_soon(poller_id)   # a saved scan auto-added devices
+            self.regroup()                     # and share them out if that poller is in a group
 
     def _discovery_update(self, poller_id: int, msg: dict) -> bool:
         """Store progress or results; returns True when devices were auto-added."""
@@ -401,6 +431,7 @@ class Hub:
             except Exception:
                 pass
         self.conns[poller.id] = ws
+        self.lost_at.pop(poller.id, None)
         await asyncio.to_thread(self._touch, poller.id, last_ip=client_ip)
         log.info("Poller %s connected from %s", poller.name, client_ip)
         await asyncio.to_thread(self._event, f"Poller {poller.name} connected from {client_ip or 'unknown address'}", "ok")
@@ -449,6 +480,7 @@ class Hub:
         finally:
             if self.conns.get(poller.id) is ws:
                 del self.conns[poller.id]
+                self.lost_at[poller.id] = time.monotonic()
                 for rid, (pid, fut) in list(self.pending_rpcs.items()):
                     if pid == poller.id and not fut.done():
                         fut.set_exception(RuntimeError("disconnected"))
