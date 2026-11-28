@@ -50,7 +50,7 @@
 {% endif %}
 {% if admin %}
 <div class="p" id="groups" style="margin-bottom:14px"><div class="ph"><h2>Poller groups</h2><span class="sub">High availability: pollers in a group share the polling and take over from each other</span></div>
-  <p class="help" style="margin-top:0">Put two or three pollers at the same site in a group, then pick the group instead of a single poller on a device or local API. Its devices are shared evenly across the members. If a member stops checking in for longer than the failover time, its devices and local APIs move to the members that are still connected and are polled straight away; the move is in the event log and raises the <b>Poller group failover</b> alert. When it comes back it takes its share of devices again. Path probes, speed tests and discovery scans stay on the poller they were set up on. See <code>docs/poller.md</code>.</p>
+  <p class="help" style="margin-top:0">Put two or three pollers at the same site in a group, then pick the group instead of a single poller on a device or local API. Its devices are shared evenly across the members. If a member stops checking in for longer than the failover time, its devices and local APIs move to the members that are still connected and are polled straight away; the move is in the event log and raises the <b>Poller group failover</b> alert. When it comes back it takes its share of devices again. Path probes, speed tests and discovery scans stay on the poller they were set up on. <a href="/help/pollers#poller-groups-and-failover">How poller groups work</a>.</p>
   {% for g in groups %}
   <div style="border-top:1px solid var(--line);padding:10px 0">
     <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap"><b>{{ g.name }}</b>

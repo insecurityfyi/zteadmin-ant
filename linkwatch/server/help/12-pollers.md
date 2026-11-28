@@ -48,9 +48,66 @@ scheme.
 
 ## Poller groups and failover
 
-> **Coming soon:** pollers at the same site can be put in a group that shares the polling and takes over if one of
-> them goes offline. This section will describe how to set up a group, how devices are shared between its pollers,
-> and what happens during a failover, once the feature is released.
+Put two or three pollers at the same site into a **poller group** and they share the polling. If one of them goes
+offline, the others take over its devices within a couple of minutes, and give them back when it returns.
+
+### Set up a group (admins)
+
+1. Install two or three pollers at the site, each on a different host (ideally on different hypervisors or power).
+   Every member must be able to reach all of the group's devices.
+2. On **Pollers**, open **New poller group**. Give it a name (for example the site), tick the member pollers, and
+   choose **Fail over after** (90 seconds by default, 30 to 3600).
+3. Tick **Also move the devices and local APIs assigned straight to these pollers into the group** to bring the
+   members' existing devices in. Otherwise only devices you assign to the group from now on use it.
+4. Press **Create group**. The devices are shared out straight away.
+
+To put a single device or local API in the group, edit it and pick the group in the **Poller** list, under
+**Poller groups (shared, with failover)**. CSV import offers the groups too. A scan from a member poller in
+[Discovery](devices.md) adds the devices it finds to the group.
+
+A poller can be in one group at a time. Edit a group to rename it, change its failover time or change its members.
+
+### How the work is shared
+
+- The group's devices are spread evenly across its members. The device page shows which member polls it now under
+  **Collected by**, with a **group** tag.
+- Local APIs (UniFi, Proxmox, Synology, firewalls) assigned to the group run on one member, preferring one whose
+  image supports that integration.
+- The Pollers page shows each group with its members, how many devices each is polling, and which are offline or
+  failed over.
+
+### What happens when a member goes offline
+
+1. For the first part of the failover time nothing moves, so a quick restart or an update doesn't shuffle devices.
+2. Once the member has been gone longer than **Fail over after**, its devices and local APIs move to the members
+   that are still connected. Those members poll the moved devices straight away instead of waiting for their next
+   cycle.
+3. The move is written to the [event log](event-log.md) and the **Poller group failover** alert opens.
+4. When the member reconnects, it takes its share of devices back, the alert clears and the event log says so.
+   Local APIs stay where they are, so a short outage doesn't move them back and forth.
+
+Results the offline member stored while it was disconnected are still accepted for the times nobody else polled
+the device, so the graphs keep what it saw.
+
+If every member of a group is offline nothing can move. The **Poller offline** alert fires for each one and the
+failover alert says the group's devices aren't being polled.
+
+### What stays on one poller
+
+Some features belong to one box and don't move:
+
+| Feature | Why it stays |
+| --- | --- |
+| Path probes | Each probe measures from the pollers you picked for it. Pick two members to keep measuring if one goes. |
+| Speed tests | Lanes use one host's own WAN interfaces. Each member keeps its own schedule. |
+| Discovery scans | A scan runs on the poller you chose for it. |
+| SSH and remote desktop | A device's **SSH** and **Remote desktop** buttons go through whichever member polls it now. A session that is open when its poller goes offline ends; open it again. The box on a poller's card always uses that poller. |
+| Zscaler log intake | Cloud NSS feeds send logs straight to VisCon1, not through a poller, so nothing changes. |
+
+### Remove a group
+
+**Delete group** under a group's **Edit** keeps every device on the poller polling it now, without failover. The
+pollers themselves are not changed.
 
 ## SSH and remote desktop through a poller
 

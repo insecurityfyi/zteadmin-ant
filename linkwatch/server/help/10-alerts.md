@@ -37,6 +37,7 @@ it must hold for, and its severity, or turn it off.
 | Storage nearly full | A disk or flash volume is fuller than the threshold | 90%, warning |
 | Integration failing | An API integration could not sync | warning |
 | Poller offline | A poller hasn't been heard from for three poll intervals | critical |
+| Poller group failover | A member of a [poller group](pollers.md#poller-groups-and-failover) is offline and the others are polling its devices | warning |
 | Path loss, Path latency, Path changed networks | See [Path probes](path-probes.md#alerts) | |
 | Wi-Fi weak signal | A wireless client's signal is below the threshold | -75 dBm, warning |
 | Wi-Fi high retries | A client retries more than the threshold share of its frames | warning |

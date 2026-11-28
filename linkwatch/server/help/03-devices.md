@@ -40,7 +40,7 @@ For example, to remove every ping-only device, filter the list by source, tick a
 | IP address or DNS name | How the poller reaches it. |
 | Type | Switch, Router, Firewall, Server, Access point and so on. The type drives the map icon and alert scoping. |
 | Site | Pick an existing site or type a new one. |
-| Poller | The poller that can reach the device. |
+| Poller | The poller that can reach the device, or a [poller group](pollers.md#poller-groups-and-failover) to share it across several pollers with failover. |
 | SNMP credentials | A saved set of SNMPv2c or SNMPv3 credentials, or **None (ping only)**. |
 | Ping it every cycle | On by default. Gives latency and loss. |
 | Remote access | Which of SSH and Remote desktop the device page offers. **Automatic** follows the operating system. |
@@ -49,8 +49,8 @@ SNMP credentials are saved once under **Settings > SNMP credentials** and reused
 
 ### Import from CSV
 
-**Devices > Import from CSV** takes a file with the columns `hostname,ip,site,type,snmp_profile`. Choose the poller
-for these devices and the default SNMP credentials to use for rows without a `snmp_profile`.
+**Devices > Import from CSV** takes a file with the columns `hostname,ip,site,type,snmp_profile`. Choose the poller (or
+poller group) for these devices and the default SNMP credentials to use for rows without a `snmp_profile`.
 
 ### Add SNMP to an integration device
 
