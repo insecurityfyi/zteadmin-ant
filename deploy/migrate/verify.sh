@@ -74,6 +74,8 @@ perm="$(stat -c %a "$HOME_DIR/.config/linkwatch/linkwatch.env" 2>/dev/null)"
 [[ "$perm" == 600 ]] && ok "secrets file is 600" || bad "linkwatch.env permissions are ${perm:-missing}"
 grep -q "^LW_PUBLIC_URL=https://$DOMAIN$" "$HOME_DIR/.config/linkwatch/linkwatch.env" && ok "LW_PUBLIC_URL is https://$DOMAIN" || bad "LW_PUBLIC_URL isn't https://$DOMAIN"
 curl -fsS --max-time 5 http://127.0.0.1:8080/healthz >/dev/null && ok "app healthy on 127.0.0.1:8080" || bad "app /healthz failed"
+asu podman exec linkwatch-web python -c "import socket; socket.create_connection(('linkwatch-guacd', 4822), 3)" >/dev/null 2>&1 \
+  && ok "remote desktop: the app reaches guacd" || warn "remote desktop: the app can't reach linkwatch-guacd:4822 (RDP consoles won't open; docs/rdp.md)"
 echo "  running commit: $(cat "$HOME_DIR/linkwatch/deployed-commit" 2>/dev/null | cut -c1-12)"
 
 sec "HTTPS"

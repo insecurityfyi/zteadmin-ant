@@ -8,9 +8,14 @@
 | DNS | Cloudflare, zone `perrego.net` | same |
 
 Everything moves: the database (devices, history, users, integrations and their encrypted
-credentials, poller enrollments, alert rules, push keys), the secrets file that decrypts those
-credentials, the Zscaler Cloud NSS logs, SSH keys, and the Let's Encrypt certificate for
-`utilz`. The new box is built with the security review's fixes already applied.
+credentials, poller enrollments and poller groups, speed test lanes and schedules, ISP labels,
+map icons and ISP boxes, dashboards, alert rules, themes, push keys), the secrets file that
+decrypts those credentials, the Zscaler Cloud NSS logs, SSH keys, and the Let's Encrypt
+certificate for `utilz`. The Help section and the PDF user guide are part of the app image,
+which the new server builds itself. Remote desktop (the `linkwatch-guacd` container) comes up
+with the app; `verify.sh` checks the app can reach it. The one thing that doesn't move by itself
+is the **network map layout you dragged into place**: browsers keep it per site name, so it needs
+the copy in step 2.5. The new box is built with the security review's fixes already applied.
 
 **Downtime:** about 10 to 15 minutes, between the final export (step 4.1) and the old server
 forwarding to the new one (step 4.5). Nothing has to be repointed on the cutover day: pollers,
@@ -72,6 +77,18 @@ is safe to run again. `--help` on any of them shows its options.
      add the Reply URL `https://vc1.perrego.net/saml/acs`, tick it as **default**, keep the
      `utilz` one for now, and set the Sign on URL to `https://vc1.perrego.net/saml/login`.
 4. **Provider firewall:** if the new VPS has a firewall in its control panel, allow TCP 22, 80, 443.
+5. **Save your network map layouts** (only if you dragged devices into place on **Network map**
+   or the layer views). Browsers keep those positions per site name, so `vc1` starts with the
+   automatic layout. In each browser you use, open `https://utilz.perrego.net`, press F12, and in
+   the **Console** run:
+   ```js
+   copy(JSON.stringify(Object.fromEntries(Object.entries(localStorage))))
+   ```
+   That puts the saved layouts on the clipboard; paste them into a text file. After the cutover
+   (step 4.4), open `https://vc1.perrego.net` in the same browser, F12, Console, and run
+   `const d = ` followed by the pasted text, then
+   `for (const [k, v] of Object.entries(d)) localStorage.setItem(k, v); location.reload()`.
+   Do the copy before step 4.1: after that, `utilz` redirects browsers to `vc1`.
 
 ## 3. Build the new server and rehearse
 
@@ -108,8 +125,10 @@ is safe to run again. `--help` on any of them shows its options.
    sudo bash ~/zteadmin-ant/deploy/migrate/verify.sh
    ```
    The restore leaves the app **stopped**: if it ran now, it would poll your cloud integrations
-   and send alerts (every poller would look offline) alongside the old server. It does build the
-   app image, so the cutover is quicker. Expect verify to FAIL only on "linkwatch-web not running"
+   and send alerts (every poller would look offline) alongside the old server. It does pull the
+   database and remote desktop images and build the app image, so the cutover doesn't wait on
+   downloads (Docker Hub limits anonymous pulls per address, so getting them early also avoids
+   hitting that limit mid-cutover). Expect verify to FAIL only on "linkwatch-web not running"
    and the app health check, and to WARN about DNS and pollers.
 
    Also compare the old nginx file with the new one, in case it has hand edits the repo's
@@ -150,7 +169,13 @@ Have three terminals open: old server, new server, your computer (with `CF_API_T
    (or edit the A record in the dashboard; delete or move any AAAA record too).
 7. **Watch the pollers come back.** `sudo bash verify.sh` on the new server lists every poller and
    when it last checked in. They reconnect on their own within about two minutes once the old app
-   has stopped; pollers going through the old server's forwarding count too. NSS feeds:
+   has stopped; pollers going through the old server's forwarding count too. You may see a short
+   burst of **Poller offline** and **Poller group failover** alerts and event log entries: pollers
+   reconnect one by one, and a group member that takes longer than the group's failover time has
+   its devices carried by the members already back until it returns and the work is shared out
+   again. Those alerts clear on their own; one
+   that stays open after ten minutes means a poller that hasn't found the new server. Speed
+   tests missed during the window simply run at their next scheduled turn. NSS feeds:
    **Administration › Zscaler log feeds › Receiving** should show new batches within a few minutes.
 
 ## 5. The next day or two
@@ -171,7 +196,7 @@ redirected to `vc1`. Move each of these over when convenient. Who still uses `ut
 
 | What | How |
 | --- | --- |
-| **Pollers** | On each poller box: `curl -fsSL https://raw.githubusercontent.com/insecurityfyi/zteadmin-ant/main/deploy/install-poller.sh \| sudo bash -s -- --server https://vc1.perrego.net`. It keeps the poller's key (no new enrollment) and remembers the new address for later updates. |
+| **Pollers** | On each poller box: `curl -fsSL https://raw.githubusercontent.com/insecurityfyi/zteadmin-ant/main/deploy/install-poller.sh \| sudo bash -s -- --server https://vc1.perrego.net`. It keeps the poller's key (no new enrollment), its poller group membership and its speed test lanes, and remembers the new address for later updates. In a poller group, do one member at a time: the others carry its devices for the minute it restarts. |
 | **Zscaler Cloud NSS feeds** | ZIA Admin Portal > Administration > Nanolog Streaming Service > Cloud NSS Feeds: edit each feed's **API URL** to `https://vc1.perrego.net/api/nss/ingest`. The token header stays the same. **Administration › Zscaler log feeds** in VisCon1 shows the new URL. |
 | **Entra sign-in** | After step 2.3, nothing more. Once everyone signs in on `vc1`, remove the `utilz` Reply URL in Entra. |
 | **Phone app and notifications** | Notifications keep arriving on the old app. To move: open `https://vc1.perrego.net`, add it to the home screen again, turn on notifications in the new app, then delete the old icon. |
