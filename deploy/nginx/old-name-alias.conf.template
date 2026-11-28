@@ -1,0 +1,82 @@
+# /etc/nginx/conf.d/__OLD_DOMAIN__.conf, written by deploy/migrate/restore.sh from
+# deploy/nginx/old-name-alias.conf.template.
+#
+# Keeps the server's previous name working after a move to __NEW_DOMAIN__:
+#   - pollers (/api/poller/ws), Zscaler Cloud NSS feeds (/api/nss/), other API clients and /healthz are
+#     served exactly as on the new name, so nothing breaks before it's repointed;
+#   - browsers get a permanent redirect to https://__NEW_DOMAIN__ (sign-in cookies, the installed app and
+#     notifications belong to the new name).
+# Who still uses the old name: /var/log/nginx/__OLD_DOMAIN__-alias.access.log. When it's quiet, delete this
+# file, `certbot delete --cert-name __OLD_DOMAIN__`, reload nginx and remove the DNS record.
+#
+# Uses the $connection_upgrade map from __NEW_DOMAIN__.conf (an http-level map can only be defined once).
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __OLD_DOMAIN__;
+    # certbot answers its renewal challenge here (it adds its own exact-match location while renewing)
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name __OLD_DOMAIN__;
+
+    ssl_certificate /etc/letsencrypt/live/__OLD_DOMAIN__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__OLD_DOMAIN__/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    access_log /var/log/nginx/__OLD_DOMAIN__-alias.access.log;
+    client_max_body_size 10m;
+    server_tokens off;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy same-origin always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    add_header Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'" always;
+
+    location ^~ /api/poller/ws {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+
+    location ^~ /api/nss/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 64m;
+        proxy_request_buffering on;
+        proxy_read_timeout 120s;
+    }
+
+    location ~ ^/(api/|healthz$) {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+
+    location / {
+        return 301 https://__NEW_DOMAIN__$request_uri;
+    }
+}
