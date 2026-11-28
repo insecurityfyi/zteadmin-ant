@@ -15,7 +15,10 @@ Linux 5.7 and later.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import ipaddress
+import os
+import struct
 import socket
 import json
 import logging
@@ -122,6 +125,53 @@ async def public_ip(source: str | None, url: str = TRACE_URL) -> str | None:
         return str(ipaddress.ip_address(m.group(1))) if m else None
     except (httpx.HTTPError, ValueError, OSError):
         return None
+
+
+SKIP_IFACES = re.compile(r"^(lo$|ifb|dummy|sit|gre|ip6|erspan|nlmon|veth|cni|podman|docker|virbr|br-|flannel|cali|vxlan|kube|tun|tap|wg|tailscale|zt)")
+SIOCGIFADDR = 0x8915
+MAX_IFACES = 16
+
+
+def _ipv4(name: str) -> str | None:
+    """The interface's IPv4 address (the first one), or None."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            raw = fcntl.ioctl(sock.fileno(), SIOCGIFADDR, struct.pack("256s", name.encode()[:15]))
+        return socket.inet_ntoa(raw[20:24])
+    except OSError:
+        return None
+
+
+def interfaces(sys_net: str = "/sys/class/net") -> list[dict[str, Any]]:
+    """The host's network interfaces a lane could bind to (the poller uses host networking, so these are the host's):
+    name, IPv4 address and whether the link is up. Loopback and container plumbing are left out."""
+    out = []
+    try:
+        names = sorted(n for _, n in socket.if_nameindex())
+    except OSError:
+        return []
+    for name in names:
+        if SKIP_IFACES.match(name) or not IFNAME.match(name):
+            continue
+        try:
+            with open(os.path.join(sys_net, name, "operstate")) as f:
+                state = f.read().strip()
+        except OSError:
+            state = "unknown"
+        out.append({"name": name, "ipv4": _ipv4(name), "up": state in ("up", "unknown")})
+    return out[:MAX_IFACES]
+
+
+async def detect(ifaces: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Each interface with the public address its traffic leaves from (None when it can't reach the internet).
+    The lookups run at the same time: they are a few hundred bytes each."""
+    ifaces = interfaces() if ifaces is None else ifaces
+
+    async def one(i: dict) -> dict:
+        ip = await public_ip(i["name"]) if i.get("up") and i.get("ipv4") else None
+        return {**i, "public_ip": ip}
+
+    return list(await asyncio.gather(*(one(i) for i in ifaces)))
 
 
 async def icmp(host: str, source: str | None, count: int = 20) -> dict[str, Any] | None:

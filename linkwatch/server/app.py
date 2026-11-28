@@ -163,6 +163,8 @@ def create_app(config: Config | None = None) -> FastAPI:
         num=lambda n: f"{int(n or 0):,}", pct=lambda v: "–" if v is None else f"{v:.0f}%").items()})
     from . import gateway
     gateway.PUBLIC_URL = config.public_url.rstrip("/")
+    from .helpdocs import context_slug
+    templates.env.globals.update(help_for=context_slug)
     templates.env.globals.update(version=__version__, build=BUILD, asset_version=asset_version(), public_url=config.public_url, update_command=gateway.update_command)
     state = AppState(config, db, vault, notifier, hub, templates)
     hub.app_state = state
@@ -329,6 +331,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     from .oid_views import router as oid_router
     from .path_views import router as path_router
     from .speedtest_views import router as speedtest_router
+    from .help_views import router as help_router
     from .pwa import router as pwa_router
     from .rdp import router as rdp_router
     from .ssh import router as ssh_router
@@ -351,6 +354,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(oid_router)
     app.include_router(path_router)
     app.include_router(speedtest_router)
+    app.include_router(help_router)      # Help pages, search index and the downloadable user guide
     app.include_router(ssh_router)
     app.include_router(rdp_router)
     app.include_router(hypervisor_router)

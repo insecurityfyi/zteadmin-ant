@@ -23,7 +23,9 @@ LIBRESPEED_JSON = json.dumps([{
 
 ASNS = {"98.97.10.20": (14593, "SPACEX-STARLINK - SpaceX Services, Inc., US"),
         "165.225.0.10": (22616, "ZSCALER-SJC - Zscaler, Inc., US"),
-        "203.0.113.8": (64500, "EXAMPLE-NET - Example Ltd, US")}
+        "203.0.113.8": (64500, "EXAMPLE-NET - Example Ltd, US"),
+        "24.96.1.10": (20115, "CHARTER-20115 - Charter Communications, US"),
+        "174.0.2.30": (64501, "BRIGHTSPEED-AS - Brightspeed, US")}
 
 
 @pytest.fixture(autouse=True)
@@ -412,3 +414,87 @@ def test_source_of_truth_page(logged_in, app, monkeypatch):
     logged_in.post("/account/dashboard", json={"layout": layout})
     r = logged_in.get("/")
     assert "Starlink" in r.text and "poller=1" in r.text
+
+
+# ------------------------------------------------------------------ interfaces picked in the UI
+def test_poller_lists_and_detects_interfaces(tmp_path, monkeypatch):
+    names = ["lo", "eth0", "Starlink", "Brightspeed", "veth1a2b", "podman0", "ifb0"]
+    monkeypatch.setattr(pst.socket, "if_nameindex", lambda: list(enumerate(names, 1)))
+    addrs = {"eth0": "192.168.10.5", "Starlink": "192.168.30.5", "Brightspeed": "192.168.20.5"}
+    monkeypatch.setattr(pst, "_ipv4", lambda n: addrs.get(n))
+    for n in names:
+        (tmp_path / n).mkdir()
+        (tmp_path / n / "operstate").write_text("down\n" if n == "Brightspeed" else "up\n")
+    found = pst.interfaces(str(tmp_path))
+    assert [i["name"] for i in found] == ["Brightspeed", "Starlink", "eth0"]
+    assert found[0] == {"name": "Brightspeed", "ipv4": "192.168.20.5", "up": False}
+    asked = []
+
+    async def fake_ip(source, url=pst.TRACE_URL):
+        asked.append(source)
+        return {"eth0": "24.96.1.10", "Starlink": "98.97.10.20"}.get(source)
+    monkeypatch.setattr(pst, "public_ip", fake_ip)
+    got = {i["name"]: i["public_ip"] for i in asyncio.run(pst.detect(found))}
+    assert got == {"Brightspeed": None, "Starlink": "98.97.10.20", "eth0": "24.96.1.10"}
+    assert sorted(asked) == ["Starlink", "eth0"]           # a down link isn't tried
+
+
+def test_store_interfaces_names_each_isp(tmp_path, monkeypatch):
+    monkeypatch.setattr(speedtest, "map_isps", lambda s: {})
+    db = make_db(tmp_path)
+    report = [{"name": "eth0", "ipv4": "192.168.10.5", "up": True, "public_ip": "24.96.1.10"},
+              {"name": "Starlink", "ipv4": "192.168.30.5", "up": True, "public_ip": "98.97.10.20"},
+              {"name": "Brightspeed", "ipv4": "192.168.20.5", "up": True, "public_ip": "174.0.2.30"},
+              {"name": "bad name; rm", "ipv4": "1.2.3.4"}, {"name": "eth9", "ipv4": "not an ip"}]
+    with db.session() as s:
+        rows = speedtest.store_interfaces(s, s.get(Poller, 1), report, probed=True)
+        assert {r["name"]: r["isp"] for r in rows} == {"eth0": "Spectrum", "Starlink": "Starlink",
+                                                        "Brightspeed": "Brightspeed", "eth9": None}
+    with db.session() as s:          # reconnect: a plain report keeps the detection while the address is the same
+        p = s.get(Poller, 1)
+        speedtest.store_interfaces(s, p, [{"name": "eth0", "ipv4": "192.168.10.5", "up": True},
+                                          {"name": "Starlink", "ipv4": "192.168.31.5", "up": True}], probed=False)
+        assert {i["name"]: i.get("isp") for i in p.interfaces["list"]} == {"eth0": "Spectrum", "Starlink": None}
+        assert p.interfaces["probed_at"]
+    cfg = speedtest.lanes_from_interfaces(
+        {**speedtest.DEFAULTS, "lanes": [{"source": "Starlink", "isp": "", "duration": 5, "cap_gb": 100.0, "no_upload": True, "off": True}]},
+        [("eth0", "Spectrum Business"), ("Starlink", "Starlink Satellite")])
+    assert cfg["cycle"] == "rotate"
+    assert [(ln["source"], ln["isp"]) for ln in cfg["lanes"]] == [("eth0", "Spectrum Business"), ("Starlink", "Starlink Satellite")]
+    assert cfg["lanes"][1]["cap_gb"] == 100.0 and cfg["lanes"][1]["no_upload"] and not cfg["lanes"][1]["off"]
+
+
+def test_pick_interfaces_page(logged_in, app, monkeypatch):
+    lw = app.state.lw
+    monkeypatch.setattr(speedtest, "map_isps", lambda s: {})
+    with lw.db.session() as s:
+        s.add(Poller(id=1, name="speedtest-poller", key_hash="x", features=["speedtest", "st_ifaces"]))
+        s.add(Poller(id=2, name="old", key_hash="y", features=["speedtest"]))
+    report = [{"name": "Brightspeed", "ipv4": "192.168.20.5", "up": True, "public_ip": "174.0.2.30"},
+              {"name": "Starlink", "ipv4": "192.168.30.5", "up": True, "public_ip": "98.97.10.20"},
+              {"name": "eth0", "ipv4": "192.168.10.5", "up": True, "public_ip": "24.96.1.10"}]
+    assert lw.hub._interfaces(1, [{k: v for k, v in i.items() if k != "public_ip"} for i in report], False)
+
+    async def fake_detect(pid, timeout=25.0):
+        return {"interfaces": lw.hub._interfaces(pid, report, True)}
+    monkeypatch.setattr(lw.hub, "detect_interfaces", fake_detect)
+    r = logged_in.get("/speedtests")
+    assert 'id="ifaces-1"' in r.text and "Update this poller to pick its lanes" in r.text
+    r = logged_in.post("/speedtests/1/detect", follow_redirects=True)
+    assert "Brightspeed = Brightspeed; Starlink = Starlink; eth0 = Spectrum" in r.text
+    assert 'value="Spectrum"' in r.text and "AS20115" in r.text
+    r = logged_in.post("/speedtests/1/interfaces", data={
+        "use": ["eth0", "Starlink", "Brightspeed", "ghost"], "isp_eth0": "Spectrum", "isp_Starlink": "Starlink",
+        "isp_Brightspeed": "Brightspeed", "isp_ghost": "x", "enable": "on", "source": "on"}, follow_redirects=True)
+    assert "speedtest-poller now tests eth0 (Spectrum), Starlink (Starlink), Brightspeed (Brightspeed), taking turns" in r.text
+    with lw.db.session() as s:
+        cfg = speedtest.settings(s.get(Poller, 1))
+        assert speedtest.source_poller(s) == 1
+        conf = speedtest.poller_config(s, s.get(Poller, 1))
+    assert cfg["enabled"] and cfg["cycle"] == "rotate"
+    assert [(ln["source"], ln["isp"]) for ln in cfg["lanes"]] == [("eth0", "Spectrum"), ("Starlink", "Starlink"), ("Brightspeed", "Brightspeed")]
+    assert [ln["key"] for ln in conf["lanes"]] == ["eth0", "Starlink", "Brightspeed"]
+    r = logged_in.post("/speedtests/1/interfaces", data={}, follow_redirects=True)
+    assert "Tick at least one interface" in r.text
+    r = logged_in.post("/speedtests/2/detect", follow_redirects=True)
+    assert "Update old first" in r.text

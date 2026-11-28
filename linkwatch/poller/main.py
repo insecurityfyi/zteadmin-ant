@@ -189,7 +189,8 @@ class Poller:
                     await ws.send(json.dumps({"type": "hello", "version": __version__, "build": BUILD,
                                               "hostname": socket.gethostname(),
                                               "spooled": len(self.spool), "integrations": sorted(REGISTRY),
-                                              "features": self.features()}))
+                                              "features": self.features(),
+                                              "interfaces": speedtest.interfaces()}))
                     self._result_sent = None        # (re)send the last update result on this connection
                     for batch in self.spool.pending():
                         await ws.send(json.dumps(batch))
@@ -221,7 +222,7 @@ class Poller:
         if mtr.available():
             feats.append("mtr")
         if speedtest.available():
-            feats.append("speedtest")
+            feats += ["speedtest", "st_ifaces"]
         if tunnel.enabled():
             feats += ["ssh", "pveterm"]
         if tunnel.allows(3389):
@@ -347,6 +348,8 @@ class Poller:
             if any(p["id"] == pid for p in self.probes):
                 self.probe_due[pid] = 0.0
                 self.probe_wake.set()
+        elif t == "speedtest_detect":
+            asyncio.create_task(self.detect_interfaces(str(msg.get("req") or "")))
         elif t == "speedtest_now":
             self.st_now.append(str(msg["lane"]) if msg.get("lane") else None)
             self.st_wake.set()
@@ -658,6 +661,19 @@ class Poller:
             try:
                 await asyncio.wait_for(self.st_wake.wait(), timeout=wait)
             except asyncio.TimeoutError:
+                pass
+
+    async def detect_interfaces(self, req: str) -> None:
+        """Speed tests page, "Detect interfaces": each interface and the public address it reaches the internet from."""
+        try:
+            found = await speedtest.detect()
+        except Exception:
+            log.exception("Interface detection failed")
+            found = speedtest.interfaces()
+        if self.ws:
+            try:
+                await self.ws.send(json.dumps({"type": "speedtest_interfaces", "req": req, "interfaces": found}))
+            except ConnectionClosed:
                 pass
 
     async def run_speedtests(self, trigger: str, only: set[str] | None = None) -> None:
