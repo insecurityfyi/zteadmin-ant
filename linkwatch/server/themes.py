@@ -13,11 +13,15 @@ THEMES = {
     "graphite": "Graphite + Orange (dark)",
     "navy": "Navy console (dark, left sidebar)",
     "as400": "AS/400 phosphor green (dark)",
+    "violet": "Violet Dusk (dark)",
+    "sandstone": "Sandstone (warm light)",
+    "evergreen": "Evergreen (light, green menu)",
+    "contrast": "High contrast (dark)",
 }
 LAYOUTS = {"top": "Top menu", "sidebar": "Left sidebar"}
 THEME_LAYOUT = {"navy": "sidebar"}       # a theme's own menu layout, used unless the site or the user picks one
 # which logo (static/brand/viscon1-<family>.svg) each theme shows; "auto" swaps light/dark with the device setting
-THEME_LOGO = {"light": "light", "as400": "green"}
+THEME_LOGO = {"light": "light", "sandstone": "light", "evergreen": "light", "as400": "green"}
 
 
 def logo_for(theme: str) -> str:
