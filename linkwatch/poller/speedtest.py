@@ -7,13 +7,16 @@ network that owns it, which the server uses to put the result under the right IS
 Packet loss, latency and jitter come from a short ICMP burst to the same server with the system ``ping``
 (librespeed's own ping is an HTTP round trip, used only when ICMP isn't allowed in the container).
 
-A test only measures the WAN the poller's traffic leaves by. Each "lane" can bind to a source address, so a gateway
-with policy routing by source can send each lane out a different WAN (see docs/speedtest.md).
+A test only measures the WAN the poller's traffic leaves by. Each "lane" can bind to a source address (the gateway
+routes each address out a different WAN) or to a network interface such as a VLAN, ens192.20, whose default route goes
+out one ISP (see docs/speedtest.md). Binding to an interface uses SO_BINDTODEVICE, which needs no privileges on
+Linux 5.7 and later.
 """
 from __future__ import annotations
 
 import asyncio
 import ipaddress
+import socket
 import json
 import logging
 import re
@@ -37,21 +40,39 @@ def available() -> bool:
     return shutil.which(BINARY) is not None
 
 
+IFNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,14}$")      # Linux interface names: 15 characters at most
+
+
 def _source(value: Any) -> str | None:
-    """A lane's bind address, or None for the default route. Raises ValueError for anything that isn't an IP."""
+    """A lane's bind address or interface name, or None for the default route. Raises ValueError for anything else."""
     v = str(value or "").strip()
     if not v or v.lower() == "default":
         return None
-    return str(ipaddress.ip_address(v))
+    try:
+        return str(ipaddress.ip_address(v))
+    except ValueError:
+        if IFNAME.match(v):
+            return v
+        raise ValueError(f"Not an IP address or interface name: {v!r}") from None
+
+
+def is_ip(value: str | None) -> bool:
+    try:
+        ipaddress.ip_address(value or "")
+        return True
+    except ValueError:
+        return False
 
 
 def command(cfg: dict[str, Any], lane: dict[str, Any]) -> list[str]:
     """The librespeed-cli command line for one lane. Never shares results with librespeed.org (no --share)."""
     cmd = [shutil.which(BINARY) or BINARY, "--json", "--no-icmp", "--duration", str(max(5, min(int(lane.get("duration") or 10), 30)))]
     src = _source(lane.get("source"))
-    if src:
+    if src and is_ip(src):
         cmd += ["--source", src]
         cmd.append("--ipv6" if ":" in src else "--ipv4")
+    elif src:
+        cmd += ["--interface", src, "--ipv4"]
     server_json = str(cfg.get("server_json") or "").strip()
     if server_json:
         if urlparse(server_json).scheme not in ("http", "https"):
@@ -88,7 +109,13 @@ def parse(text: str) -> dict[str, Any]:
 async def public_ip(source: str | None, url: str = TRACE_URL) -> str | None:
     """The address this lane reaches the internet from, for servers that don't report it. Same source binding as the test."""
     try:
-        transport = httpx.AsyncHTTPTransport(local_address=source) if source else None
+        if source and is_ip(source):
+            transport = httpx.AsyncHTTPTransport(local_address=source)
+        elif source:        # an interface: bind the socket to it, as librespeed-cli --interface does
+            transport = httpx.AsyncHTTPTransport(socket_options=[(socket.SOL_SOCKET, getattr(socket, "SO_BINDTODEVICE", 25),
+                                                                  source.encode())])
+        else:
+            transport = None
         async with httpx.AsyncClient(timeout=10, transport=transport) as http:
             r = await http.get(url)
         m = re.search(r"^ip=([0-9a-fA-F:.]+)$", r.text, re.MULTILINE)
@@ -168,6 +195,13 @@ async def run(cfg: dict[str, Any], lane: dict[str, Any], trigger: str = "schedul
 
 
 # ------------------------------------------------------------------ scheduling
+def step_hours(cfg: dict[str, Any]) -> float:
+    """Hours between scheduled runs: the interval, or a share of it when the lanes take turns."""
+    hours = float(cfg.get("interval_h") or 6)
+    n = len(cfg.get("lanes") or [])
+    return hours / n if cfg.get("cycle") == "rotate" and n > 1 else hours
+
+
 def next_due(last_run: float | None, interval_h: float, jitter_min: float, now: float, rnd) -> float:
     """When the next scheduled run is due (wall clock). A poller that has never run starts 2 to 15 minutes from now,
     so a fleet of pollers (or a restart) doesn't saturate a link at the same moment."""

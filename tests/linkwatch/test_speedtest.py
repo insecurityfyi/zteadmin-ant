@@ -9,7 +9,7 @@ from sqlalchemy import select
 from linkwatch.poller import speedtest as pst
 from linkwatch.server import isp as ispmod
 from linkwatch.server import speedtest
-from linkwatch.server.db import Database
+from linkwatch.server.db import Database, set_setting
 from linkwatch.server.ingest import ingest_batch
 from linkwatch.server.models import Event, Poller, SpeedTest, utcnow
 
@@ -156,16 +156,18 @@ def batch(*items):
 
 def test_read_form():
     cfg, problems = speedtest.read_form({"enabled": "on", "interval_h": "4", "jitter_min": "30", "server_ids": "42, 7",
-                                         "lane0_source": "", "lane0_duration": "10", "lane1_source": "192.168.30.5",
+                                         "lane0_source": "default", "lane0_duration": "10", "lane1_source": "192.168.30.5",
                                          "lane1_isp": "Starlink Satellite", "lane1_cap_gb": "50", "lane1_duration": "5",
                                          "lane1_no_upload": "on"})
     assert not problems
     assert cfg["enabled"] and cfg["interval_h"] == 4 and cfg["jitter_min"] == 30 and cfg["server_ids"] == [42, 7]
-    assert cfg["lanes"] == [{"source": "", "isp": "", "duration": 10, "cap_gb": None, "no_upload": False},
-                            {"source": "192.168.30.5", "isp": "Starlink Satellite", "duration": 5, "cap_gb": 50.0, "no_upload": True}]
-    _, problems = speedtest.read_form({"interval_h": "5", "server_ids": "abc", "server_json": "ftp://x", "lane1_source": "eth0",
+    assert cfg["lanes"] == [{"source": "", "isp": "", "duration": 10, "cap_gb": None, "no_upload": False, "off": False},
+                            {"source": "192.168.30.5", "isp": "Starlink Satellite", "duration": 5, "cap_gb": 50.0, "no_upload": True,
+                             "off": False}]
+    assert cfg["cycle"] == "all"
+    _, problems = speedtest.read_form({"interval_h": "5", "server_ids": "abc", "server_json": "ftp://x", "lane1_source": "eth0; rm -rf",
                                        "lane2_source": "", "lane2_isp": "Spectrum", "lane2_cap_gb": "-1"})
-    assert len(problems) == 4      # bad server id, bad URL, bad source, duplicate default route (its cap isn't read)
+    assert len(problems) == 4      # bad server id, bad URL, bad source, bad cap
 
 
 def test_ingest_labels_by_isp_and_enforces_cap(tmp_path, monkeypatch):
@@ -221,7 +223,7 @@ def test_pages_settings_run_now_and_widget(logged_in, app, monkeypatch):
     assert r.status_code == 200 and "No speed test results yet" in r.text and "can't run speed tests yet" in r.text
     assert lw.hub.build_config(1)["speedtest"]["enabled"] is False
     r = logged_in.post("/speedtests/1/settings", data={"enabled": "on", "interval_h": "6", "jitter_min": "20",
-                                                       "lane0_source": "", "lane1_source": "192.168.30.5",
+                                                       "lane0_source": "default", "lane1_source": "192.168.30.5",
                                                        "lane1_isp": "Starlink Satellite", "lane1_cap_gb": "50"},
                        follow_redirects=False)
     assert r.status_code == 303
@@ -229,7 +231,7 @@ def test_pages_settings_run_now_and_widget(logged_in, app, monkeypatch):
     assert cfg["enabled"] and [ln["key"] for ln in cfg["lanes"]] == ["default", "192.168.30.5"]
     assert cfg["lanes"][1]["budget_bytes"] == 50_000_000_000
     logged_in.get("/speedtests")                                # shows (and clears) the "saved" message
-    r = logged_in.post("/speedtests/1/settings", data={"lane0_source": "not-an-ip"}, follow_redirects=True)
+    r = logged_in.post("/speedtests/1/settings", data={"lane0_source": "not an ip!"}, follow_redirects=True)
     assert "source must be an IP address" in r.text
     r = logged_in.post("/speedtests/run", data={"next": "https://evil.example/"}, follow_redirects=False)
     assert r.headers["location"] == "/speedtests"
@@ -341,3 +343,72 @@ def test_label_pages(logged_in, app, monkeypatch):
     r = logged_in.post("/speedtests/labels", data={"labels": "AS22616 = Zscaler"}, follow_redirects=True)
     assert "1 result relabelled" in r.text
     assert logged_in.post("/speedtests/relabel", follow_redirects=True).status_code == 200
+
+
+# ------------------------------------------------------------------ one poller, one VLAN per ISP
+def test_vlan_lanes_rotation_pause_and_source_of_truth(tmp_path, monkeypatch):
+    monkeypatch.setattr(pst.shutil, "which", lambda b: f"/usr/bin/{b}")
+    cmd = pst.command({}, {"source": "ens192.20"})
+    assert cmd[cmd.index("--interface") + 1] == "ens192.20" and "--source" not in cmd
+    cfg, problems = speedtest.read_form({"enabled": "on", "interval_h": "6", "cycle": "rotate",
+                                         "lane0_source": "ens192.10", "lane0_isp": "Brightspeed Fiber",
+                                         "lane1_source": "ens192.20", "lane1_isp": "Spectrum Business",
+                                         "lane2_source": "ens192.30", "lane2_isp": "Starlink Satellite", "lane2_cap_gb": "50",
+                                         "lane3_source": "ens192.40", "lane3_isp": "Zscaler", "lane3_off": "on"})
+    assert not problems and cfg["cycle"] == "rotate" and [ln["source"] for ln in cfg["lanes"]] == \
+        ["ens192.10", "ens192.20", "ens192.30", "ens192.40"] and cfg["lanes"][3]["off"]
+    _, problems = speedtest.read_form({"lane0_source": "ens192.10", "lane0_off": "on"})
+    assert problems and "paused" in problems[0]
+    db = make_db(tmp_path)
+    with db.session() as s:
+        s.add(Poller(id=2, name="other", key_hash="z"))
+        s.get(Poller, 1).speedtest = cfg
+        pc = speedtest.poller_config(s, s.get(Poller, 1))
+        assert pc["cycle"] == "rotate" and [ln["key"] for ln in pc["lanes"]] == ["ens192.10", "ens192.20", "ens192.30"]
+        assert pst.step_hours(pc) == 2.0
+        assert speedtest.effective_poller(s, None) is None
+        set_setting(s, speedtest.SOURCE_SETTING, "1")
+        assert speedtest.effective_poller(s, None) == 1 and speedtest.effective_poller(s, 0) is None
+        assert speedtest.effective_poller(s, 2) == 2
+
+
+def test_poller_rotates_one_lane_per_run(tmp_path, monkeypatch):
+    from linkwatch.poller.main import Poller as P
+    p = P("http://x", tmp_path)
+    ran = []
+
+    async def fake_run(cfg, lane, trigger="schedule"):
+        ran.append(lane["key"])
+        return {"kind": "speedtest", "ok": True, "download_mbps": 1.0, "lane": {"key": lane["key"]}}
+    monkeypatch.setattr(pst, "run", fake_run)
+    p.set_speedtest({"enabled": True, "interval_h": 6, "jitter_min": 0, "cycle": "rotate",
+                     "lanes": [{"key": "ens192.10"}, {"key": "ens192.20"}, {"key": "ens192.30"}]})
+    for _ in range(4):
+        asyncio.run(p.run_speedtests("schedule"))
+    assert ran == ["ens192.10", "ens192.20", "ens192.30", "ens192.10"]
+    assert abs(p.st_due - time.time() - 2 * 3600) < 120          # 6 hours shared by 3 lanes
+    asyncio.run(p.run_speedtests("manual"))                       # Run now still tests every lane
+    assert ran[-3:] == ["ens192.10", "ens192.20", "ens192.30"]
+
+
+def test_source_of_truth_page(logged_in, app, monkeypatch):
+    lw = app.state.lw
+    monkeypatch.setattr(speedtest, "map_isps", lambda s: {})
+    with lw.db.session() as s:
+        s.add(Poller(id=1, name="isp-probe", key_hash="x", features=["speedtest"]))
+        s.add(Poller(id=2, name="branch", key_hash="y", features=["speedtest"]))
+    with lw.db.session() as s:
+        ingest_batch(s, 1, batch(result(time.time() - 60, ip="98.97.10.20")))
+        ingest_batch(s, 2, batch(result(time.time() - 30, ip="165.225.0.10")))
+    assert set(logged_in.get("/ui/metrics/speedtest").json()) == {"ts", "isp_starlink", "isp_zscaler"}
+    r = logged_in.post("/speedtests/source", data={"poller_id": "1"}, follow_redirects=True)
+    assert "isp-probe is now the source of truth" in r.text and "(source of truth)" in r.text
+    assert set(logged_in.get("/ui/metrics/speedtest").json()) == {"ts", "isp_starlink"}
+    assert set(logged_in.get("/ui/metrics/speedtest?poller=0").json()) == {"ts", "isp_starlink", "isp_zscaler"}
+    r = logged_in.get("/speedtests")
+    cards = r.text.split('id="labels"')[0].split("<h1>Speed tests</h1>")[1]
+    assert "Starlink" in cards and "Zscaler" not in cards       # the ISP cards show only the source's results
+    layout = [{"type": "speedtest", "w": 6}]
+    logged_in.post("/account/dashboard", json={"layout": layout})
+    r = logged_in.get("/")
+    assert "Starlink" in r.text and "poller=1" in r.text
