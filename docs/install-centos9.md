@@ -1,5 +1,7 @@
 # Installing VisCon1 on the CentOS Stream 10 VPS
 
+> Moving an existing server to a new VPS (AlmaLinux 10, `vc1.perrego.net`)? See [migrate-vps.md](migrate-vps.md).
+
 This guide sets up `utilz.perrego.net` (VPS `129.121.123.176`, deploy account
 `aperrego`) so that after every push to `main` on GitHub, one command on the
 VPS (`deploy/update.sh`) pulls and deploys the new version.

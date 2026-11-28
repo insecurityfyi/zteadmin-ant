@@ -1,0 +1,7 @@
+[Unit]
+Description=VisCon1: nightly database backup to ~/backups
+
+[Service]
+Type=oneshot
+ExecStart=%h/zteadmin-ant/deploy/backup-db.sh
+Nice=10

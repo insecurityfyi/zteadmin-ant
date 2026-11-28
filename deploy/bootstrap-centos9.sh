@@ -3,6 +3,9 @@
 #
 #   sudo bash bootstrap-centos9.sh aperrego utilz.perrego.net you@example.com
 #
+# Moving an existing server to a new box? Use deploy/migrate/bootstrap-new.sh instead: it runs this with
+# LW_SKIP_SECRETS=1 (keep the old server's secrets, see docs/migrate-vps.md) and then deploy/harden-el10.sh.
+#
 # Safe to run again: every step checks what is already there.
 # docs/install-centos9.md walks through the same steps by hand, with explanations.
 set -euo pipefail
@@ -104,7 +107,12 @@ fi
 
 echo "==> 5/7 nginx reverse proxy"
 setsebool -P httpd_can_network_connect 1        # SELinux: let nginx talk to the app on 127.0.0.1:8080
-sed "s/utilz\.perrego\.net/$DOMAIN/g" "$REPO_DIR/nginx/utilz.perrego.net.conf" > "/etc/nginx/conf.d/$DOMAIN.conf"
+# Written once: certbot adds its TLS lines to this file, so a re-run must not put the plain version back.
+if [[ -f "/etc/nginx/conf.d/$DOMAIN.conf" ]]; then
+  echo "    /etc/nginx/conf.d/$DOMAIN.conf already there; leaving it (delete it to start from the template again)"
+else
+  sed "s/utilz\.perrego\.net/$DOMAIN/g" "$REPO_DIR/nginx/utilz.perrego.net.conf" > "/etc/nginx/conf.d/$DOMAIN.conf"
+fi
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx
@@ -120,7 +128,9 @@ chmod +x "$HOME_DIR/linkwatch/deploy.sh"
 
 ENV_FILE="$HOME_DIR/.config/linkwatch/linkwatch.env"
 DB_FILE="$HOME_DIR/.config/linkwatch/db.env"
-if [[ ! -f "$ENV_FILE" ]]; then
+if [[ "${LW_SKIP_SECRETS:-0}" == "1" ]]; then
+  echo "    LW_SKIP_SECRETS=1: not creating secrets (deploy/migrate/restore.sh brings the old server's)"
+elif [[ ! -f "$ENV_FILE" ]]; then
   DB_PASS="$(openssl rand -hex 24)"
   SECRET="$(head -c 32 /dev/urandom | base64 | tr '+/' '-_')"
   ADMIN_PASS="$(openssl rand -base64 18)"
