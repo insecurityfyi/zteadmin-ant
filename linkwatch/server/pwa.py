@@ -26,7 +26,8 @@ PUSH_HOSTS = ("fcm.googleapis.com", "android.googleapis.com", "push.apple.com", 
               "notify.windows.com")
 # background colour of each theme (app.css --bg); "auto" uses the icon's own dark backdrop
 THEME_BG = {"auto": "#11141d", "midnight": "#0f172a", "light": "#f8fafc", "zscaler": "#0b1f33", "graphite": "#18181b",
-            "navy": "#0a1628", "as400": "#020a04"}
+            "navy": "#0a1628", "as400": "#020a04",
+            "violet": "#140f1f", "sandstone": "#f6f1e7", "evergreen": "#f1f5f2", "contrast": "#000000"}
 
 
 def st(request: Request):
