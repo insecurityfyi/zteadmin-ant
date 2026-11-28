@@ -14,7 +14,7 @@ from .ingest import site_by_name
 from .models import Device, DiscoveryJob, DiscoveryRule, SnmpProfile, utcnow
 
 log = logging.getLogger("linkwatch.discovery")
-DEVICE_TYPES = ["Switch", "Router", "Firewall", "Wireless", "Server", "Hypervisor", "Storage", "Power", "Printer", "Camera", "Network", "Other"]
+DEVICE_TYPES = ["Switch", "Router", "Firewall", "Wireless", "Server", "Hypervisor", "Storage", "Power", "Printer", "Camera", "Network", "Zscaler", "Other"]
 SCHEDULES = {0: "Only when run by hand", 6: "Every 6 hours", 24: "Daily", 168: "Weekly"}
 PING_ONLY = {"include": "List them and let me add them as ping-only devices",
              "skip": "Skip them: don't list or add hosts that only answer ping"}

@@ -73,3 +73,10 @@ def test_map_picks_the_isp_by_precedence(logged_in, app):
     # a bad line is refused and nothing changes
     r = logged_in.post("/settings/isps", data={"ranges": "nonsense"}, follow_redirects=True)
     assert "Could not read" in r.text and "100.64.0.0/10 = Starlink Satellite" in logged_in.get("/settings").text
+
+
+def test_zscaler_gets_its_own_isp_box():
+    from linkwatch.server.topology import isp_kind
+    assert isp.tidy("ZSCALER-INC") == "Zscaler"
+    assert isp_kind("Zscaler") == "zscaler"
+    assert isp_kind("Brightspeed Fiber") == "fiber" and isp_kind("Acme Net") == "globe"
