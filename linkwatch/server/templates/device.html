@@ -42,7 +42,7 @@
         {% if d.platform %}<dt>Platform</dt><dd>{{ d.platform }}</dd>{% endif %}
         {% if d.serial %}<dt>Serial</dt><dd class="mono">{{ d.serial }}</dd>{% endif %}
         {% if d.sys_location %}<dt>Location</dt><dd>{{ d.sys_location }}</dd>{% endif %}
-        <dt>Collected by</dt><dd>{% if d.poller %}{{ d.poller.name }}{% if d.snmp_profile %} over SNMPv{{ d.snmp_profile.version }} ({{ d.snmp_profile.name }}){% else %} with ping only{% endif %}{% endif %}
+        <dt>Collected by</dt><dd>{% if d.poller %}{{ d.poller.name }}{% if d.group %} <span class="tag" title="Shared across the pollers in this group; moves to another member if this one goes offline">group {{ d.group.name }}</span>{% endif %}{% if d.snmp_profile %} over SNMPv{{ d.snmp_profile.version }} ({{ d.snmp_profile.name }}){% else %} with ping only{% endif %}{% endif %}
           {% if d.integration %}{{ ' and ' if d.poller else '' }}<a href="/integrations/{{ d.integration.id }}/overview">{{ d.integration.name }}</a> API{% endif %}</dd>
         <dt>Last polled</dt><dd>{{ d.last_polled|ago }}{% if d.poll_ms %}, took {{ (d.poll_ms / 1000)|round(1) }} s{% endif %}</dd>
         {% if d.detail %}<dt>Details</dt><dd>{{ d.detail }}</dd>{% endif %}

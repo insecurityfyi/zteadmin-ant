@@ -1,0 +1,5 @@
+{# A poller picker that also offers poller groups. value is "<poller id>" or "g:<group id>". #}
+{% macro poller_options(pollers, poller_groups, current) -%}
+{% if poller_groups %}<optgroup label="Poller groups (shared, with failover)">{% for g in poller_groups %}<option value="g:{{ g.id }}" {% if current == 'g:' ~ g.id %}selected{% endif %} {% if not g.members %}disabled{% endif %}>{{ g.name }} ({{ g.members|join(', ') if g.members else 'no pollers yet' }})</option>{% endfor %}</optgroup>
+<optgroup label="Single poller">{% endif %}{% for p in pollers %}<option value="{{ p.id }}" {% if current == (p.id|string) %}selected{% endif %}>{{ p.name }}</option>{% endfor %}{% if poller_groups %}</optgroup>{% endif %}
+{%- endmacro %}

@@ -40,6 +40,15 @@ class Site(Base):
     name: Mapped[str] = mapped_column(String(120), unique=True)
 
 
+class PollerGroup(Base):
+    """Two or more pollers at one site that share the polling of the devices assigned to the group (see groups.py)."""
+    __tablename__ = "poller_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    failover_s: Mapped[int] = mapped_column(Integer, default=90)   # how long a member may be gone before its work moves
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Poller(Base):
     __tablename__ = "pollers"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -56,6 +65,8 @@ class Poller(Base):
     features: Mapped[list | None] = mapped_column(JSON)        # optional tools its image has, e.g. ["mtr"]
     build: Mapped[str | None] = mapped_column(String(64))       # image build id (e.g. sha-0123abcd4567), "dev" for local builds
     speedtest: Mapped[dict | None] = mapped_column(JSON)       # speed test schedule and lanes (see speedtest.py)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("poller_groups.id", ondelete="SET NULL"), index=True)
+    group: Mapped[PollerGroup | None] = relationship()
 
 
 class PollerCommand(Base):
@@ -100,6 +111,8 @@ class Integration(Base):
     name: Mapped[str] = mapped_column(String(120))
     config_enc: Mapped[str] = mapped_column(Text)
     poller_id: Mapped[int | None] = mapped_column(ForeignKey("pollers.id", ondelete="SET NULL"))
+    # assigned to a poller group: poller_id is then whichever healthy member runs it now (groups.py moves it)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("poller_groups.id", ondelete="SET NULL"))
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id", ondelete="SET NULL"))
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     last_sync: Mapped[datetime | None] = mapped_column(DateTime)
@@ -108,6 +121,7 @@ class Integration(Base):
     object_count: Mapped[int] = mapped_column(Integer, default=0)
     data: Mapped[dict | None] = mapped_column(JSON)    # latest extra payload (UniFi clients, SSIDs, WAN)
     poller: Mapped[Poller | None] = relationship()
+    group: Mapped[PollerGroup | None] = relationship()
 
 
 class User(Base):
@@ -202,6 +216,8 @@ class Device(Base):
     platform: Mapped[str | None] = mapped_column(String(255))
     site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id", ondelete="SET NULL"))
     poller_id: Mapped[int | None] = mapped_column(ForeignKey("pollers.id", ondelete="SET NULL"))
+    # assigned to a poller group: poller_id is then the member polling it now, chosen and moved by groups.py
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("poller_groups.id", ondelete="SET NULL"), index=True)
     snmp_profile_id: Mapped[int | None] = mapped_column(ForeignKey("snmp_profiles.id", ondelete="SET NULL"))
     ping: Mapped[bool] = mapped_column(Boolean, default=True)
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -232,6 +248,7 @@ class Device(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     site: Mapped[Site | None] = relationship()
     poller: Mapped[Poller | None] = relationship()
+    group: Mapped[PollerGroup | None] = relationship()
     snmp_profile: Mapped[SnmpProfile | None] = relationship()
     integration: Mapped[Integration | None] = relationship()
     ports: Mapped[list["Port"]] = relationship(back_populates="device", cascade="all, delete-orphan", order_by="Port.ifindex")

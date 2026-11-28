@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_poller_pick.html" import poller_options %}
 {% block title %}{{ integ.name if integ else 'Add ' ~ cls.label }}{% endblock %}
 {% block content %}
 <div class="head"><div><div class="crumb"><a href="/integrations">Integrations</a></div><h1>{{ integ.name if integ else 'Add ' ~ cls.label }}</h1><p>{{ cls.description }}</p></div>
@@ -13,7 +14,7 @@
   <dt>Status</dt><dd><span class="dot {{ {'ok':'d-up','partial':'d-warn','error':'d-down'}.get(integ.status, 'd-off') }}"></span> {{ {'ok':'Connected','partial':'Partly working','error':'Failing','never':'Not synced yet'}[integ.status] }}, last sync {{ integ.last_sync|ago }}</dd>
   {% if integ.last_error %}<dt>Problem</dt><dd class="{{ 'bad' if integ.status == 'error' else 'wa' }}">{{ integ.last_error }}</dd>{% endif %}
   <dt>Objects</dt><dd>{{ integ.object_count }}</dd>
-  <dt>Runs</dt><dd>{{ 'On poller ' ~ integ.poller.name if integ.poller else ('On a poller (none chosen)' if cls.runs_on == 'poller' else 'On this server') }}</dd>
+  <dt>Runs</dt><dd>{% if integ.group %}On poller group {{ integ.group.name }}, now on {{ integ.poller.name if integ.poller else 'no member' }}{% else %}{{ 'On poller ' ~ integ.poller.name if integ.poller else ('On a poller (none chosen)' if cls.runs_on == 'poller' else 'On this server') }}{% endif %}</dd>
 </dl></div>
 {% endif %}
 <div class="grid">
@@ -22,7 +23,7 @@
   <input type="hidden" name="kind" value="{{ kind }}">
   <label class="f">Name<input type="text" name="name" id="name" value="{{ integ.name if integ else (name or cls.label) }}"></label>
   {% if cls.runs_on == 'poller' %}
-  <label class="f">Poller that can reach it<select name="poller_id" id="poller_id" required>{% if not pollers %}<option value="">Install a poller first</option>{% endif %}{% for p in pollers %}<option value="{{ p.id }}" {% if integ and integ.poller_id == p.id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+  <label class="f">Poller that can reach it<select name="poller_id" id="poller_id" required>{% if not pollers %}<option value="">Install a poller first</option>{% endif %}{{ poller_options(pollers, poller_groups, poller_choice) }}</select></label>
   {% endif %}
   {% for f in cls.fields %}
     {% if f.kind == 'bool' %}

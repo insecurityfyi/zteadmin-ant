@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from ..common.discovery import expand_targets, guess_type
 from .db import get_setting, set_setting
 from .ingest import site_by_name
-from .models import Device, DiscoveryJob, DiscoveryRule, SnmpProfile, utcnow
+from .models import Device, DiscoveryJob, DiscoveryRule, Poller, SnmpProfile, utcnow
 
 log = logging.getLogger("linkwatch.discovery")
 DEVICE_TYPES = ["Switch", "Router", "Firewall", "Wireless", "Server", "Hypervisor", "Storage", "Power", "Printer", "Camera", "Network", "Zscaler", "Other"]
@@ -74,6 +74,8 @@ def add_from_job(s: Session, job: DiscoveryJob, ips: set[str] | None = None, sit
     site = site_by_name(s, site_name)
     valid_profiles = set(s.scalars(select(SnmpProfile.id)))
     only_snmp = only_snmp or ping_only_mode(s) == "skip"
+    poller = s.get(Poller, job.poller_id) if job.poller_id else None
+    group_id = poller.group_id if poller else None     # found by a member of a poller group: the group polls them
     added = 0
     for r in job.results or []:
         ip = r.get("ip")
@@ -84,7 +86,7 @@ def add_from_job(s: Session, job: DiscoveryJob, ips: set[str] | None = None, sit
             continue
         kind = (types or {}).get(ip) or guess_type(r.get("sys_descr"), r.get("sys_object_id"))
         s.add(Device(hostname=(r.get("sys_name") or ip)[:255], ip=ip, type=kind if kind in DEVICE_TYPES else "Network",
-                     site_id=site.id if site else None, poller_id=job.poller_id, snmp_profile_id=prof, ping=True,
+                     site_id=site.id if site else None, poller_id=job.poller_id, group_id=group_id, snmp_profile_id=prof, ping=True,
                      source="snmp" if prof else "ping", sys_descr=r.get("sys_descr"), extra={}))
         existing.add(ip)
         added += 1

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_poller_pick.html" import poller_options %}
 {% block title %}Import devices{% endblock %}
 {% block content %}
 <div class="head"><div><div class="crumb"><a href="/devices">Devices</a></div><h1>Import devices from CSV</h1>
@@ -11,7 +12,7 @@ ups-a2,10.10.5.40,HQ,Power,ups-v2c</pre>
 <form method="post" enctype="multipart/form-data" class="stack" style="margin-top:16px">
   <label class="f">CSV file<input type="file" name="file" id="file" accept=".csv,text/csv" required></label>
   <div class="row2">
-    <label class="f">Poller for these devices<select name="poller_id" id="poller_id" required>{% for p in pollers %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+    <label class="f">Poller for these devices<select name="poller_id" id="poller_id" required>{{ poller_options(pollers, poller_groups, '') }}</select></label>
     <label class="f">Default SNMP credentials<select name="snmp_profile_id" id="snmp_profile_id"><option value="">None (ping only)</option>{% for p in profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select><small>Used when a row has no snmp_profile.</small></label>
   </div>
   <div class="actions"><button class="btn pri" type="submit" {% if not pollers %}disabled{% endif %}>Import</button>{% if not pollers %}<span class="dim">Install a poller first.</span>{% endif %}</div>

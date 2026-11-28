@@ -1,6 +1,7 @@
 """HTML pages."""
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 from datetime import timedelta
@@ -16,7 +17,7 @@ from .discovery import AUTO_ADD, DEVICE_TYPES, PING_ONLY, ping_only_mode, SCHEDU
 from ..integrations import REGISTRY, IntegrationError, build
 from .app import flash
 from .db import get_setting, set_setting
-from . import isp, poller_cmds
+from . import groups, isp, poller_cmds
 from .models import (
     Alert,
     AlertRule,
@@ -30,6 +31,7 @@ from .models import (
     Sensor,
     Integration,
     Poller,
+    PollerGroup,
     Port,
     SnmpProfile,
     Transport,
@@ -90,6 +92,14 @@ def back(url: str) -> RedirectResponse:
 
 def push_poller(request: Request, poller_id: int | None) -> None:
     st(request).hub.push_config_soon(poller_id)
+
+
+def poller_groups(s) -> list[dict[str, Any]]:
+    """Poller groups for the poller pickers: id, name and member names."""
+    out = []
+    for g in s.scalars(select(PollerGroup).order_by(PollerGroup.name)):
+        out.append({"id": g.id, "name": g.name, "members": [p.name for p in groups.members(s, g.id)]})
+    return out
 
 
 # ------------------------------------------------------------------ devices
@@ -159,6 +169,7 @@ async def devices_bulk(request: Request):
 def _device_form_ctx(s, device: Device | None = None) -> dict[str, Any]:
     from .models import Site
     return {"device": device, "pollers": s.scalars(select(Poller).where(Poller.revoked.is_(False)).order_by(Poller.name)).all(),
+            "poller_groups": poller_groups(s), "poller_choice": groups.choice(device),
             "profiles": s.scalars(select(SnmpProfile).order_by(SnmpProfile.name)).all(),
             "site_names": sorted(s.scalars(select(Site.name))), "types": DEVICE_TYPES, "access_modes": ACCESS_MODES,
             "access": access_for(device) if device else None}
@@ -177,7 +188,7 @@ def device_new(request: Request):
     return render(request, "device_form.html", ctx)
 
 
-def _apply_device_form(s, d: Device, form) -> str | None:
+def _apply_device_form(s, d: Device, form, hub=None) -> str | None:
     hostname, ip = (form.get("hostname") or "").strip(), (form.get("ip") or "").strip()
     if not hostname or not ip:
         return "Hostname and IP address are required."
@@ -185,12 +196,14 @@ def _apply_device_form(s, d: Device, form) -> str | None:
     d.type = form.get("type") or "Network"
     site = site_by_name(s, form.get("site"))
     d.site_id = site.id if site else None
-    d.poller_id = int(form["poller_id"]) if form.get("poller_id") else None
+    group_err = groups.assign(s, hub, d, form.get("poller_id"))
     d.snmp_profile_id = int(form["snmp_profile_id"]) if form.get("snmp_profile_id") else None
     d.ping = form.get("ping") == "on"
     d.disabled = form.get("disabled") == "on"
     if d.source in ("snmp", "ping"):
         d.source = "snmp" if d.snmp_profile_id else "ping"
+    if group_err:
+        return group_err
     if not d.poller_id:
         return "Pick the poller that can reach this device."
     if not d.snmp_profile_id and not d.ping:
@@ -204,7 +217,7 @@ async def device_create(request: Request):
     with st(request).db.session() as s:
         d = Device(source="snmp", extra={})
         _apply_access(d, form)
-        err = _apply_device_form(s, d, form)
+        err = _apply_device_form(s, d, form, st(request).hub)
         if err:
             ctx = _device_form_ctx(s)
             ctx.update(error=err, form=form)
@@ -212,9 +225,11 @@ async def device_create(request: Request):
             return render(request, "device_form.html", ctx, 400)
         s.add(d)
         s.flush()
-        dev_id, poller_id = d.id, d.poller_id
+        dev_id, poller_id, group_id = d.id, d.poller_id, d.group_id
         events.log(s, "config", f"Device added by {_who(request)}", "info", d, username=_who(request))
     push_poller(request, poller_id)
+    if group_id:
+        await asyncio.to_thread(st(request).hub.regroup, group_id)
     flash(request, "Device added. It is polled on the next cycle; use Poll now to check it right away.")
     return back(f"/devices/{dev_id}")
 
@@ -227,12 +242,18 @@ def device_import_page(request: Request):
 
 
 @router.post("/devices/import")
-async def device_import(request: Request, file: UploadFile = File(...), poller_id: int = Form(...),
+async def device_import(request: Request, file: UploadFile = File(...), poller_id: str = Form(...),
                         snmp_profile_id: str = Form("")):
     raw = (await file.read(5_000_000)).decode("utf-8-sig", errors="replace")
     reader = csv.DictReader(io.StringIO(raw))
     added = skipped = 0
     with st(request).db.session() as s:
+        target = Device()
+        err = groups.assign(s, st(request).hub, target, poller_id)
+        if err or not target.poller_id:
+            flash(request, err or "Choose a poller or poller group for these devices.", "warn")
+            return back("/devices/import")
+        poller_id, group_id = target.poller_id, target.group_id
         profiles = {p.name.lower(): p.id for p in s.scalars(select(SnmpProfile))}
         existing = set(s.scalars(select(Device.ip)))
         for row in reader:
@@ -244,10 +265,13 @@ async def device_import(request: Request, file: UploadFile = File(...), poller_i
             prof = profiles.get(row.get("snmp_profile", "").lower()) or (int(snmp_profile_id) if snmp_profile_id else None)
             site = site_by_name(s, row.get("site"))
             s.add(Device(hostname=host[:255], ip=ip[:255], type=row.get("type") or "Network", site_id=site.id if site else None,
-                         poller_id=poller_id, snmp_profile_id=prof, ping=True, source="snmp" if prof else "ping", extra={}))
+                         poller_id=poller_id, group_id=group_id, snmp_profile_id=prof, ping=True,
+                         source="snmp" if prof else "ping", extra={}))
             existing.add(ip)
             added += 1
     push_poller(request, poller_id)
+    if group_id:
+        await asyncio.to_thread(st(request).hub.regroup, group_id)     # share them out across the group
     flash(request, f"Imported {added} devices" + (f", skipped {skipped} (missing IP or already present)" if skipped else "") + ".")
     return back("/devices")
 
@@ -435,6 +459,8 @@ async def discovery_add(request: Request, jid: int):
         added = add_from_job(s, job, chosen, str(form.get("site") or "").strip() or None, types)
         poller_id = job.poller_id
     push_poller(request, poller_id)
+    if added:
+        await asyncio.to_thread(st(request).hub.regroup)     # share them out if that poller is in a group
     flash(request, f"Added {added} device{'s' if added != 1 else ''}. They are polled on the next cycle." if added else "Nothing new was selected.")
     return back("/devices" if added else f"/discovery/{jid}")
 
@@ -450,7 +476,7 @@ def device_detail(request: Request, device_id: int, tab: str = "overview", view:
     if tab not in dict(DEVICE_TABS):
         tab = "overview"
     with st(request).db.session() as s:
-        d = s.get(Device, device_id, options=[selectinload(Device.site), selectinload(Device.poller),
+        d = s.get(Device, device_id, options=[selectinload(Device.site), selectinload(Device.poller), selectinload(Device.group),
                                               selectinload(Device.snmp_profile), selectinload(Device.integration),
                                               selectinload(Device.ports)])
         if d is None:
@@ -503,7 +529,7 @@ async def device_update(request: Request, device_id: int):
         d = s.get(Device, device_id)
         if d is None:
             raise HTTPException(404)
-        old_poller = d.poller_id
+        old_poller, old_group = d.poller_id, d.group_id
         _apply_access(d, form)
         if d.source not in ("snmp", "ping"):
             d.disabled = form.get("disabled") == "on"
@@ -511,17 +537,20 @@ async def device_update(request: Request, device_id: int):
             d.site_id = site.id if site else d.site_id
             new_poller = None
         else:
-            err = _apply_device_form(s, d, form)
+            err = _apply_device_form(s, d, form, st(request).hub)
             if err:
                 s.rollback()
                 ctx = _device_form_ctx(s, s.get(Device, device_id))
                 ctx.update(error=err, form=form)
                 return render(request, "device_form.html", ctx, 400)
             new_poller = d.poller_id
+        new_group = d.group_id
         events.log(s, "config", f"Settings changed by {_who(request)}", "info", d, username=_who(request))
     push_poller(request, old_poller)
     if new_poller != old_poller:
         push_poller(request, new_poller)
+    for gid in {old_group, new_group} - {None}:
+        await asyncio.to_thread(st(request).hub.regroup, gid)
     flash(request, "Saved.")
     return back(f"/devices/{device_id}")
 
@@ -643,8 +672,11 @@ def pollers(request: Request):
         commands = poller_cmds.latest(s)
         base = (get_setting(s, "poller_base_name", "") or "").strip()
         next_name = poller_cmds.next_poller_name(s, base) if base else None
+        group_rows = _group_rows(request, s)
     new_token = request.session.pop("new_token", None)
     return render(request, "pollers.html", {"pollers": rows, "counts": counts, "integ_counts": integ_counts,
+                                            "groups": group_rows, "group_names": {g["id"]: g["name"] for g in group_rows},
+                                            "failover_default": groups.DEFAULT_FAILOVER,
                                             "connected": set(st(request).hub.conns), "interval": interval,
                                             "new_token": new_token, "commands": commands, "cmd_kinds": poller_cmds.KINDS,
                                             "base_name": base, "next_name": next_name,
@@ -703,6 +735,108 @@ def poller_rename(request: Request, poller_id: int, name: str = Form(...)):
             events.log(s, "poller", f"Poller {old} renamed to {name}", username=_who(request))
     flash(request, f"Renamed {old} to {name}." if old != name else "Name unchanged.")
     return back("/pollers")
+
+
+# ------------------------------------------------------------------ poller groups
+def _group_rows(request: Request, s) -> list[dict[str, Any]]:
+    conns, failed = st(request).hub.conns, st(request).hub.group_failed
+    dev_counts = dict(s.execute(select(Device.group_id, func.count(Device.id)).where(Device.group_id.is_not(None))
+                                .group_by(Device.group_id)).all())
+    integ_counts = dict(s.execute(select(Integration.group_id, func.count(Integration.id))
+                                  .where(Integration.group_id.is_not(None)).group_by(Integration.group_id)).all())
+    out = []
+    for g in s.scalars(select(PollerGroup).order_by(PollerGroup.name)):
+        ms = groups.members(s, g.id)
+        out.append({"id": g.id, "name": g.name, "failover_s": groups.failover_seconds(g.failover_s),
+                    "members": [{"id": p.id, "name": p.name, "live": p.id in conns,
+                                 "failed": p.id in failed.get(g.id, set())} for p in ms],
+                    "devices": dev_counts.get(g.id, 0), "integrations": integ_counts.get(g.id, 0)})
+    return out
+
+
+def _apply_group_form(s, g: PollerGroup, form, who: str) -> tuple[str | None, set[int]]:
+    """Name, failover time and members from the group form. Returns (error, ids of other groups that lost members)."""
+    name = str(form.get("name") or "").strip()[:120]
+    if not name:
+        return "Give the group a name, for example the site it covers.", set()
+    clash = s.scalar(select(PollerGroup.id).where(PollerGroup.name == name))
+    if clash and clash != g.id:
+        return f"There is already a poller group called {name}.", set()
+    g.name, g.failover_s = name, groups.failover_seconds(form.get("failover_s"))
+    if g.id is None:
+        s.add(g)
+        s.flush()
+    picked = {int(v) for v in form.getlist("member_ids") if str(v).isdigit()}
+    touched: set[int] = set()
+    for p in s.scalars(select(Poller).where(Poller.revoked.is_(False))):
+        if p.id in picked and p.group_id != g.id:
+            if p.group_id:
+                touched.add(p.group_id)
+            p.group_id = g.id
+            events.log(s, "poller", f"Poller {p.name} added to poller group {g.name}", username=who)
+        elif p.id not in picked and p.group_id == g.id:
+            p.group_id = None
+            events.log(s, "poller", f"Poller {p.name} removed from poller group {g.name}", username=who)
+    if form.get("adopt") == "on" and picked:
+        nd = ni = 0
+        for d in s.scalars(select(Device).where(Device.poller_id.in_(picked), Device.group_id.is_(None))):
+            d.group_id, nd = g.id, nd + 1
+        for i in s.scalars(select(Integration).where(Integration.poller_id.in_(picked), Integration.group_id.is_(None))):
+            i.group_id, ni = g.id, ni + 1
+        if nd or ni:
+            events.log(s, "poller", f"Poller group {g.name} took over {nd} devices and {ni} local APIs from its members",
+                       username=who)
+    return None, touched
+
+
+@router.post("/pollers/groups")
+async def poller_group_create(request: Request):
+    return await _save_group(request, None)
+
+
+@router.post("/pollers/groups/{group_id}")
+async def poller_group_update(request: Request, group_id: int):
+    return await _save_group(request, group_id)
+
+
+async def _save_group(request: Request, group_id: int | None):
+    form = await request.form()
+    with st(request).db.session() as s:
+        g = PollerGroup() if group_id is None else s.get(PollerGroup, group_id)
+        if g is None:
+            raise HTTPException(404)
+        err, touched = _apply_group_form(s, g, form, _who(request))
+        if err:
+            s.rollback()
+            flash(request, err, "warn")
+            return back("/pollers#groups")
+        gid, name = g.id, g.name
+        if group_id is None:
+            events.log(s, "poller", f"Poller group {name} created", username=_who(request))
+    for x in touched | {gid}:
+        await asyncio.to_thread(st(request).hub.regroup, x)
+    flash(request, f"Saved poller group {name}. Devices and local APIs assigned to the group are shared across its "
+                   "connected members.")
+    return back("/pollers#groups")
+
+
+@router.post("/pollers/groups/{group_id}/delete")
+def poller_group_delete(request: Request, group_id: int):
+    with st(request).db.session() as s:
+        g = s.get(PollerGroup, group_id)
+        if g is None:
+            raise HTTPException(404)
+        name = g.name
+        # older databases got the group_id columns without a foreign key, so clear them here rather than rely on it
+        for model in (Device, Integration, Poller):
+            for row in s.scalars(select(model).where(model.group_id == group_id)):
+                row.group_id = None
+        groups.resolve_alert(s, group_id)
+        s.delete(g)
+        events.log(s, "poller", f"Poller group {name} deleted; its devices stay on the poller each was on", username=_who(request))
+    st(request).hub.group_failed.pop(group_id, None)
+    flash(request, f"Deleted poller group {name}. Each of its devices stays on the poller that was polling it.")
+    return back("/pollers#groups")
 
 
 @router.post("/pollers/{poller_id}/factory-reset")
@@ -804,7 +938,8 @@ def _integration_ctx(s, kind: str, integ: Integration | None = None, values: dic
     if cls is None:
         raise HTTPException(404, "Unknown integration type")
     return {"cls": cls, "kind": kind, "integ": integ, "values": values or {},
-            "pollers": s.scalars(select(Poller).where(Poller.revoked.is_(False)).order_by(Poller.name)).all()}
+            "pollers": s.scalars(select(Poller).where(Poller.revoked.is_(False)).order_by(Poller.name)).all(),
+            "poller_groups": poller_groups(s), "poller_choice": groups.choice(integ)}
 
 
 @router.get("/integrations/new", response_class=HTMLResponse)
@@ -840,12 +975,18 @@ async def integration_create(request: Request):
         if err:
             ctx.update(values=cfg, error=err, name=form.get("name"))
             return render(request, "integration_form.html", ctx, 400)
-        integ = Integration(kind=kind, name=(form.get("name") or cls.label).strip()[:120], config_enc=st(request).vault.seal(cfg),
-                            poller_id=int(form["poller_id"]) if cls.runs_on == "poller" and form.get("poller_id") else None)
+        integ = Integration(kind=kind, name=(form.get("name") or cls.label).strip()[:120], config_enc=st(request).vault.seal(cfg))
+        if cls.runs_on == "poller":
+            err = groups.assign(s, st(request).hub, integ, form.get("poller_id"))
+            if err:
+                ctx.update(values=cfg, error=err, name=form.get("name"))
+                return render(request, "integration_form.html", ctx, 400)
         s.add(integ)
         s.flush()
-        iid, pid = integ.id, integ.poller_id
+        iid, pid, gid = integ.id, integ.poller_id, integ.group_id
     push_poller(request, pid)
+    if gid:
+        await asyncio.to_thread(st(request).hub.regroup, gid)
     flash(request, "Integration saved. Use Test to check the credentials." + (" It syncs within a minute." if cls.runs_on == "server" else ""))
     return back(f"/integrations/{iid}")
 
@@ -869,7 +1010,7 @@ def _validate_integration(cls, cfg: dict, form, admin_password: str | None = Non
 @router.get("/integrations/{iid}", response_class=HTMLResponse)
 def integration_edit(request: Request, iid: int):
     with st(request).db.session() as s:
-        integ = s.get(Integration, iid, options=[selectinload(Integration.poller)])
+        integ = s.get(Integration, iid, options=[selectinload(Integration.poller), selectinload(Integration.group)])
         if integ is None:
             raise HTTPException(404)
         cfg = st(request).vault.open(integ.config_enc)
@@ -897,15 +1038,24 @@ async def integration_update(request: Request, iid: int):
         if err:
             flash(request, err, "warn")
             return back(f"/integrations/{iid}")
-        old_poller = integ.poller_id
+        old_poller, old_group = integ.poller_id, integ.group_id
+        if cls.runs_on == "poller":
+            err = groups.assign(s, st(request).hub, integ, form.get("poller_id"))
+            if err:
+                s.rollback()
+                flash(request, err, "warn")
+                return back(f"/integrations/{iid}")
+        else:
+            integ.poller_id, integ.group_id = None, None
         integ.name = (form.get("name") or integ.name).strip()[:120]
         integ.config_enc = st(request).vault.seal(cfg)
         integ.enabled = form.get("enabled") == "on"
-        integ.poller_id = int(form["poller_id"]) if cls.runs_on == "poller" and form.get("poller_id") else None
-        new_poller = integ.poller_id
+        new_poller, new_group = integ.poller_id, integ.group_id
     push_poller(request, old_poller)
     if new_poller != old_poller:
         push_poller(request, new_poller)
+    for gid in {old_group, new_group} - {None}:
+        await asyncio.to_thread(st(request).hub.regroup, gid)
     flash(request, "Saved.")
     return back(f"/integrations/{iid}")
 

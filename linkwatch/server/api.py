@@ -97,7 +97,7 @@ def device_json(d: Device) -> dict[str, Any]:
     return {"id": d.id, "hostname": d.hostname, "ip": d.ip, "type": d.type, "platform": d.platform,
             "site": d.site.name if d.site else None, "status": d.status, "status_reason": d.status_reason,
             "status_since": d.status_since.isoformat() + "Z" if d.status_since else None, "source": d.source,
-            "poller": d.poller.name if d.poller else None, "cpu": d.cpu, "mem": d.mem, "ping_ms": d.ping_ms,
+            "poller": d.poller.name if d.poller else None, "poller_group": d.group.name if d.group else None, "cpu": d.cpu, "mem": d.mem, "ping_ms": d.ping_ms,
             "loss_pct": d.loss_pct, "uptime_s": d.uptime_s, "serial": d.serial, "detail": d.detail,
             "last_polled": d.last_polled.isoformat() + "Z" if d.last_polled else None}
 
@@ -117,7 +117,7 @@ def alert_json(a: Alert) -> dict[str, Any]:
 @router.get("/api/v1/devices", tags=["devices"])
 def list_devices(request: Request, status: str | None = None, _: ApiKey = Depends(api_key)):
     with lw(request).db.session() as s:
-        q = select(Device).options(selectinload(Device.site), selectinload(Device.poller)).order_by(Device.hostname)
+        q = select(Device).options(selectinload(Device.site), selectinload(Device.poller), selectinload(Device.group)).order_by(Device.hostname)
         if status:
             q = q.where(Device.status == status)
         return [device_json(d) for d in s.scalars(q)]
