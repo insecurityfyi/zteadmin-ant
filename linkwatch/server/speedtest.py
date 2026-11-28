@@ -137,6 +137,60 @@ def read_form(form) -> tuple[dict[str, Any], list[str]]:
     return cfg, problems
 
 
+# ------------------------------------------------------------------ interfaces
+def _clean_ifaces(found) -> list[dict[str, Any]]:
+    out = []
+    for i in found if isinstance(found, list) else []:
+        if not isinstance(i, dict) or not IFNAME.match(str(i.get("name") or "")):
+            continue
+        row = {"name": str(i["name"]), "ipv4": None, "public_ip": None, "up": bool(i.get("up"))}
+        for k in ("ipv4", "public_ip"):
+            try:
+                row[k] = str(ipaddress.ip_address(str(i.get(k)))) if i.get(k) else None
+            except ValueError:
+                pass
+        out.append(row)
+    return out[:16]
+
+
+def store_interfaces(s: Session, poller: Poller, found, probed: bool) -> list[dict[str, Any]]:
+    """Save the interfaces a poller reported. ``probed``: it also looked up each one's public address (Detect
+    interfaces), so the provider is worked out here. A plain report (on connect) keeps the last detection for
+    interfaces whose address hasn't changed."""
+    rows = _clean_ifaces(found)
+    old = {i["name"]: i for i in (poller.interfaces or {}).get("list") or [] if isinstance(i, dict)}
+    for r in rows:
+        if probed:
+            asn, holder = network(s, r["public_ip"], budget=4)
+            r["asn"], r["as_name"] = asn, (holder or "")[:120] or None
+            r["isp"] = resolve_isp(s, None, r["public_ip"], None, asn=asn, holder=holder)[0] if r["public_ip"] else None
+            if r["isp"] == UNKNOWN:
+                r["isp"] = None
+        else:
+            prev = old.get(r["name"])
+            if prev and prev.get("ipv4") == r["ipv4"]:
+                r.update({k: prev.get(k) for k in ("public_ip", "asn", "as_name", "isp")})
+    cur = dict(poller.interfaces or {})
+    cur["list"] = rows
+    cur["seen_at"] = utcnow().isoformat(timespec="seconds")
+    if probed:
+        cur["probed_at"] = cur["seen_at"]
+    poller.interfaces = cur
+    return rows
+
+
+def lanes_from_interfaces(cfg: dict[str, Any], picks: list[tuple[str, str]]) -> dict[str, Any]:
+    """Settings with one lane per chosen interface, ISP name as typed, keeping each existing lane's other options.
+    The lanes take turns, so each ISP is tested in its own slot of the interval."""
+    old = {lane_key(ln): ln for ln in cfg.get("lanes") or []}
+    lanes = []
+    for name, isp_name in picks[:MAX_LANES]:
+        base = dict(old.get(name) or DEFAULTS["lanes"][0])
+        base.update({"source": name, "isp": isp_name[:80], "off": False})
+        lanes.append(base)
+    return {**cfg, "lanes": lanes or cfg.get("lanes") or [dict(DEFAULTS["lanes"][0])], "cycle": "rotate" if len(lanes) > 1 else cfg.get("cycle", "all")}
+
+
 # ------------------------------------------------------------------ data caps
 def month_start(now: datetime | None = None) -> datetime:
     now = now or utcnow()

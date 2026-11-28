@@ -1,6 +1,8 @@
 """Speed test pages: results by ISP with history, per-poller settings, "Run now", and the chart data."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
@@ -17,6 +19,13 @@ router = APIRouter(include_in_schema=False)
 def _safe_next(url: str | None, default: str = "/speedtests") -> str:
     url = str(url or "")
     return url if url.startswith("/") and not url.startswith("//") else default
+
+
+def _when(v) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(v)) if v else None
+    except ValueError:
+        return None
 
 
 @router.get("/speedtests", response_class=HTMLResponse)
@@ -52,7 +61,9 @@ def speedtest_page(request: Request, poller: int = -1, edit: int = 0):
                               "projected": speedtest.projection(cfg, ln, per), "last": last,
                               "blocked": bool(cap and used.get(key, 0) >= cap)})
             cards.append({"p": p, "cfg": cfg, "lanes": lanes, "online": p.id in hub.conns,
-                          "supported": "speedtest" in (p.features or []), "seen": p.last_seen is not None})
+                          "supported": "speedtest" in (p.features or []),
+                          "ifaces_ok": "st_ifaces" in (p.features or []), "probed_at": _when((p.interfaces or {}).get("probed_at")),
+                          "seen": p.last_seen is not None})
         names = {p.id: p.name for p in s.scalars(select(Poller))}
         s.expunge_all()
     from .gateway import update_command
@@ -134,6 +145,66 @@ async def speedtest_save(request: Request, poller_id: int):
     st(request).hub.push_config_soon(poller_id)
     flash(request, f"Speed test settings for {name} saved." + (" The first scheduled test runs within 15 minutes."
                                                                 if cfg["enabled"] else ""))
+    return back(f"/speedtests#poller-{poller_id}")
+
+
+@router.post("/speedtests/{poller_id}/detect")
+async def speedtest_detect(request: Request, poller_id: int):
+    """Ask the poller for its interfaces and where each one reaches the internet, then name the ISP of each."""
+    with st(request).db.session() as s:
+        p = s.get(Poller, poller_id)
+        if p is None or p.revoked:
+            raise HTTPException(404, "No such poller")
+        name, ok = p.name, "st_ifaces" in (p.features or [])
+    if not ok:
+        flash(request, f"Update {name} first: its image can't list its interfaces yet.", "warn")
+        return back(f"/speedtests#poller-{poller_id}")
+    got = await st(request).hub.detect_interfaces(poller_id)
+    if got.get("error"):
+        flash(request, f"{name}: {got['error']}", "warn")
+    else:
+        rows = got.get("interfaces") or []
+        found = [f"{r['name']} = {r.get('isp') or r.get('public_ip') or 'no internet'}" for r in rows]
+        flash(request, f"{name}: " + ("; ".join(found) if found else "no interfaces found") + ".")
+    return back(f"/speedtests#ifaces-{poller_id}")
+
+
+@router.post("/speedtests/{poller_id}/interfaces")
+async def speedtest_use_interfaces(request: Request, poller_id: int):
+    """Make the ticked interfaces this poller's lanes, with the ISP names typed beside them."""
+    form = await request.form()
+    with st(request).db.session() as s:
+        p = s.get(Poller, poller_id)
+        if p is None or p.revoked:
+            raise HTTPException(404, "No such poller")
+        known = {i.get("name") for i in (p.interfaces or {}).get("list") or [] if isinstance(i, dict)}
+        picks = []
+        for name in form.getlist("use"):
+            name = str(name)
+            if name in known and speedtest.IFNAME.match(name):
+                picks.append((name, str(form.get(f"isp_{name}") or "").strip()))
+        if not picks:
+            flash(request, "Tick at least one interface to test.", "warn")
+            return back(f"/speedtests#ifaces-{poller_id}")
+        if len(picks) > speedtest.MAX_LANES:
+            flash(request, f"A poller tests up to {speedtest.MAX_LANES} lanes. Only the first {speedtest.MAX_LANES} were kept.", "warn")
+        cfg = speedtest.lanes_from_interfaces(speedtest.settings(p), picks)
+        cfg["enabled"] = form.get("enable") is not None
+        p.speedtest = cfg
+        name = p.name
+        source = form.get("source") is not None
+        if source:
+            set_setting(s, speedtest.SOURCE_SETTING, str(p.id))
+        elif speedtest.source_poller(s) == p.id:
+            set_setting(s, speedtest.SOURCE_SETTING, "")
+        lanes = ", ".join(f"{n} ({i or 'detect'})" for n, i in picks[:speedtest.MAX_LANES])
+        events.log(s, "config", f"Speed test lanes on poller {name} set to {lanes}"
+                                f"{', source of truth' if source else ''} by {_who(request)}", "info", username=_who(request))
+    st(request).hub.push_config_soon(poller_id)
+    turns = len(cfg["lanes"]) > 1
+    flash(request, f"{name} now tests {lanes}{', taking turns' if turns else ''}."
+                   + (" It is the source of truth for speed tests." if source else "")
+                   + ("" if cfg["enabled"] else " Scheduled tests are off; use Run now, or tick Run on a schedule."))
     return back(f"/speedtests#poller-{poller_id}")
 
 

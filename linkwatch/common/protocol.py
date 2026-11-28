@@ -13,6 +13,9 @@ Server -> poller
                   Run a speed test now on one lane (or every lane), whatever the schedule. Poller feature "speedtest".
                   The config's "speedtest" holds the schedule: {"enabled", "interval_h", "jitter_min", "server_ids",
                   "server_json", "lanes": [{"key", "source", "duration", "no_upload", "budget_bytes", "blocked"}]}.
+    speedtest_detect {"type": "speedtest_detect", "req": "..."}
+                  Look up the public address each interface reaches the internet from (Speed tests > Detect ISPs);
+                  answered with speedtest_interfaces. Poller feature "st_ifaces".
     ack           {"type": "ack", "batch_id": "..."}
     ping          {"type": "ping"}
     snmp_test     {"type": "snmp_test", "req": "...", "device_id": 12, "oid": "1.3.6...", "mode": "get"|"walk", "label_oid": null}
@@ -42,10 +45,13 @@ Server -> poller
                   be enrolled again.
 
 Poller -> server
-    hello         {"type": "hello", "version": "0.1.0", "build": "sha-0123abcd4567", "hostname": "...", "features": ["mtr", "ssh", "pveterm", "rpc"]}
+    hello         {"type": "hello", "version": "0.1.0", "build": "sha-0123abcd4567", "hostname": "...", "features": ["mtr", "ssh", "pveterm", "rpc"],
+                   "interfaces": [{"name": "eth0", "ipv4": "192.168.10.5", "up": true}]}
+                  "interfaces": the host's interfaces a speed test lane could bind to (feature "st_ifaces").
     results       {"type": "results", "batch_id": "...", "items": [DeviceResult | IntegrationResult]}
     pong          {"type": "pong"}
     snmp_test_result {"type": "snmp_test_result", "req": "...", "rows": [{"index": "", "value": 42, "label": null}], "error": null}
+    speedtest_interfaces {"type": "speedtest_interfaces", "req": "...", "interfaces": [{"name", "ipv4", "up", "public_ip"}]}
     rpc_result    {"type": "rpc_result", "id": "...", "ok": true, "result": {...}} or {"ok": false, "error": "..."}
     update_result {"type": "update_result", "id": "u12-ab34cd", "ok": true, "changed": true, "image": "...", "error": ""}
                   What the host's update helper wrote to control/update.result, sent once per connection.
