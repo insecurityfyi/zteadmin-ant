@@ -221,7 +221,11 @@ if [[ "$START" == 1 ]]; then
   fi
   curl -fsS --max-time 5 http://127.0.0.1:8080/healthz >/dev/null && echo "    healthy on 127.0.0.1:8080"
 else
-  echo "    Not started (rehearsal). Building the image now so the cutover is quick."
+  echo "    Not started (rehearsal). Pulling the sidecar images and building the app image now so the cutover is quick."
+  # Docker Hub limits anonymous pulls per address: fetch postgres and guacd (remote desktop) now, not mid-cutover.
+  for img in $(sed -n 's/^Image=//p' "$HOME_DIR/zteadmin-ant/deploy/quadlet/"*.container | grep -v 'insecurityfyi/linkwatch'); do
+    asu podman image exists "$img" || asu podman pull -q "$img" >/dev/null && echo "    have $img"
+  done
   asu bash -c "cd ~/zteadmin-ant && git fetch --quiet origin && git -c advice.detachedHead=false checkout --quiet ${COMMIT} \
     && podman build --pull=newer -q -f Dockerfile.linkwatch -t ghcr.io/insecurityfyi/linkwatch:sha-${COMMIT:0:12} \
        --build-arg LW_BUILD=${COMMIT:0:12} --label org.opencontainers.image.revision=${COMMIT} . >/dev/null" \
