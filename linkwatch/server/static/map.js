@@ -277,12 +277,13 @@
           st.textContent = txt;
           r.setAttribute("stroke", lk && !lk.wired ? rssiColor(lk.rssi) : NOC.mute);
         }
-        const subText = n.client ? "" : n.ap && n.clients != null ? n.clients + (n.clients === 1 ? " client" : " clients") : (!n.isp && n.platform ? n.platform : "");
+        const subText = n.client ? "" : n.ap && n.clients != null ? n.clients + (n.clients === 1 ? " client" : " clients") : n.isp && n.starlink ? n.starlink.line : (!n.isp && n.platform ? n.platform : "");
         if (subText) {
-          const c = el("text", { "text-anchor": "middle", y: labelY + 14, "font-size": 10.5, fill: NOC.mute, "font-family": css("--body") }, g);
+          const slc = n.starlink ? { down: NOC.down, warn: NOC.warn }[n.starlink.status] : null;     // a Starlink box's live line
+          const c = el("text", { "text-anchor": "middle", y: labelY + 14, "font-size": 10.5, fill: slc || NOC.mute, "font-family": css("--body") }, g);
           c.textContent = subText.length > 30 ? subText.slice(0, 29) + "…" : subText;
         }
-        const t = el("title", {}, g); t.textContent = n.client ? `${n.name}\n${n.wired ? "Wired" : "Wi-Fi"} client${n.ip ? " · " + n.ip : ""}${n.platform ? "\n" + n.platform : ""}` : n.isp ? `${n.name}\nInternet provider${n.named ? "" : " (name it under the map)"}` : `${n.name}\n${n.ap ? "Access point" : (n.type || "")}${n.ip ? " · " + n.ip : ""}${n.site ? " · " + n.site : ""}\n${n.status}${n.ap && n.clients != null ? " · " + n.clients + " clients" : ""}` +
+        const t = el("title", {}, g); t.textContent = n.client ? `${n.name}\n${n.wired ? "Wired" : "Wi-Fi"} client${n.ip ? " · " + n.ip : ""}${n.platform ? "\n" + n.platform : ""}` : n.isp ? `${n.name}\nInternet provider${n.named ? "" : " (name it under the map)"}${n.starlink ? "\nStarlink dish: " + n.starlink.tip + "\nClick for the dish page" : ""}` : `${n.name}\n${n.ap ? "Access point" : (n.type || "")}${n.ip ? " · " + n.ip : ""}${n.site ? " · " + n.site : ""}\n${n.status}${n.ap && n.clients != null ? " · " + n.clients + " clients" : ""}` +
           (n.merged && n.merged.length ? "\nSeen as: " + n.merged.map(m => m.name + " (" + m.source + ")").join(", ") : "");
         if (String(n.id) === svg.dataset.focus) r.setAttribute("stroke-width", 5);
         return { n, g };

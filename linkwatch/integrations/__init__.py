@@ -12,6 +12,7 @@ from .pfsense import PfSense
 from .prisma import PrismaAccess
 from .proxmox import Proxmox
 from .sonicwall import SonicWall
+from .starlink import Starlink
 from .synology import Synology
 from .unifi import UniFi
 from .vyos import VyOS
@@ -19,7 +20,7 @@ from .zscaler import Zscaler
 from .zsai import EndpointAI
 
 REGISTRY: dict[str, type[Integration]] = {
-    cls.kind: cls for cls in (Zscaler, Netskope, Cato, PrismaAccess, Cloudflare, Meraki, PanOS, FortiGate, SonicWall, PfSense, VyOS, UniFi, Proxmox, Synology, EndpointAI)
+    cls.kind: cls for cls in (Zscaler, Netskope, Cato, PrismaAccess, Cloudflare, Meraki, PanOS, FortiGate, SonicWall, PfSense, VyOS, UniFi, Proxmox, Synology, Starlink, EndpointAI)
 }
 
 

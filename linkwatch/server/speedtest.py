@@ -483,6 +483,11 @@ def isp_summary(s: Session, poller_id: int | None = None, days: int = 30) -> lis
                   "avg_up": avg("upload_mbps"), "avg_ping": avg("ping_ms"), "kind": _kind(name)})
         g["spec"] = {"key": g["key"], "color": g["color"], "area": False}
         out.append(g)
+    if out:
+        from . import starlink        # the Starlink dish's live state next to its ISP's results
+        found = starlink.for_isps(s, [g["isp"] for g in out])
+        for g in out:
+            g["starlink"] = found.get(g["isp"])
     return out
 
 

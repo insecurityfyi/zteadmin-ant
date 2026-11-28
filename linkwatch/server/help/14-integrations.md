@@ -1,12 +1,12 @@
 ---
 title: Integrations
-summary: Connect vendor platforms over their APIs: Zscaler, Endpoint AI, SSE clouds, Cloudflare, Meraki, firewalls, UniFi, Proxmox and Synology.
-keywords: integration, api, zscaler, oneapi, zia, zpa, zdx, client connector, zero trust branch, ai, ai guard, endpoint ai, squarex, netskope, cato, prisma access, cloudflare, gateway, access, dex, meraki, pan-os, palo alto, fortigate, fortinet, sonicwall, pfsense, vyos, unifi, proxmox, synology, sync, control actions
+summary: Connect vendor platforms over their APIs: Zscaler, Endpoint AI, SSE clouds, Cloudflare, Meraki, firewalls, UniFi, Proxmox, Synology and Starlink.
+keywords: integration, api, zscaler, oneapi, zia, zpa, zdx, client connector, zero trust branch, ai, ai guard, endpoint ai, squarex, netskope, cato, prisma access, cloudflare, gateway, access, dex, meraki, pan-os, palo alto, fortigate, fortinet, sonicwall, pfsense, vyos, unifi, proxmox, synology, starlink, dish, satellite, obstruction, stow, reboot dish, 192.168.100.1, sync, control actions
 ---
 # Integrations
 
 An **integration** reads a vendor platform over its API. Cloud APIs (Zscaler, Meraki, Netskope, Cloudflare and so
-on) are called from the VisCon1 server. On-site APIs (UniFi, Proxmox, Synology, firewalls) are called by a poller,
+on) are called from the VisCon1 server. On-site APIs (UniFi, Proxmox, Synology, Starlink, firewalls) are called by a poller,
 so they stay inside your network.
 
 ## Add an integration (admins)
@@ -17,7 +17,7 @@ so they stay inside your network.
    [poller group](pollers.md#poller-groups-and-failover), so another member runs it if that poller goes offline), and untick
    **Verify TLS** if it uses a self-signed certificate.
 4. Leave **Allow control actions** off unless you want admins to change things on that platform from VisCon1
-   (offered for Proxmox, Synology, Zscaler AI policy and Endpoint AI).
+   (offered for Proxmox, Synology, Starlink, Zscaler AI policy and Endpoint AI).
 5. Press **Test**, then **Save**.
 
 Use read-only API credentials wherever the platform offers them.
@@ -48,14 +48,15 @@ failing integration opens the built-in **Integration failing** alert.
 | **UniFi Network** | Devices, ports, every client, per-SSID bandwidth and WAN; powers the [Wireless](wireless.md) menu |
 | **Proxmox VE** | Nodes, VMs, containers and storage; powers the [Hypervisors](hypervisors-and-nas.md) menu |
 | **Synology NAS** | Pools, volumes, disks, shares, packages, containers, backups; powers the [NAS](hypervisors-and-nas.md) menu |
+| **Starlink** | The dish's online state or outage cause, latency, ping drops, throughput, obstruction, dish alerts and firmware, with reboot and stow; feeds the Starlink box on the [map](network-map.md#starlink-on-the-map) and the [speed test](speed-tests.md#starlink-dish-status) cards. See [Starlink](integrations.md#starlink) |
 
 SSE pages end each tab with **Not available through the vendor's API**, listing what the vendor console has but the
 API doesn't.
 
 ## Control actions
 
-Some integrations can change things: Proxmox guests, Synology packages and backups, Zscaler AI & ML rules and app
-sanctioning, and Endpoint AI devices and policies. The same safety rails apply to all of them:
+Some integrations can change things: Proxmox guests, Synology packages and backups, rebooting and stowing a Starlink
+dish, Zscaler AI & ML rules and app sanctioning, and Endpoint AI devices and policies. The same safety rails apply to all of them:
 
 - Control is off until **Allow control actions** is ticked on the integration. It is checked on every request.
 - Only admins see the buttons, and the server refuses anyone else.
@@ -74,3 +75,52 @@ ML rules and app sanctioning, activate ZIA changes, and manage AI Guard objects.
 The integration adds one device, **Endpoint AI fleet**, which turns to warning when there were high or critical AI
 events in the last 24 hours, so you can alert on it. With control allowed, admins can revoke or delete devices, manage
 enrollment tokens, and create, edit, enable or disable policies and setting profiles.
+
+### Starlink
+
+The Starlink integration reads the dish's own local API at `192.168.100.1`. It needs no account, password or API key,
+but the poller you pick must be able to reach that address. That's the only setup step that takes any thought.
+
+**1. Give the poller a route to 192.168.100.1.** The dish always answers on that address, whatever mode the Starlink
+router is in. Pick whichever matches your network:
+
+- **Your gateway has Starlink as a WAN** (bypass mode, the usual setup with UniFi, pfSense or VyOS). Add a static
+  route on the gateway for `192.168.100.1/32` out the Starlink WAN, so any poller on the LAN reaches it:
+  - **UniFi**: **Settings > Routing > Static Routes > Create**. Destination `192.168.100.1/32`, type **Interface**,
+    interface: the Starlink WAN.
+  - **pfSense**: **System > Routing > Static Routes > Add**. Destination `192.168.100.1/32`, gateway: the Starlink
+    WAN's DHCP gateway. Automatic outbound NAT then translates it out that WAN.
+  - **VyOS**: `set protocols static route 192.168.100.1/32 dhcp-interface eth2` (the Starlink WAN), then `commit; save`.
+    Your source NAT rule for that WAN covers the traffic.
+- **The speed test poller already has a Starlink VLAN** (lane `ens192.30` in
+  [Option 1](speed-tests.md#option-1-one-poller-one-vlan-per-isp-recommended)). If the gateway's policy route sends
+  everything from that VLAN out Starlink (destination *any*, not just *Internet*), add a host route on the poller
+  host instead: `nmcli con mod isp-starlink +ipv4.routes "192.168.100.1/32 10.0.30.1"` (your VLAN 30 gateway), then
+  `nmcli con up isp-starlink`.
+- **The poller is on the Starlink router's own Wi-Fi or LAN** (not bypass mode). Nothing to do: the router already
+  routes to the dish. You can also fill in **Starlink router address** (`192.168.1.1`) for the router's status and a
+  router reboot button.
+
+Check it from the poller host: `podman exec linkwatch-poller python -m linkwatch.integrations.starlink` (or
+`docker exec`). It prints the dish's firmware, state, latency and drops, or says what failed.
+
+**2. Add the integration.** **Integrations > Manage integrations > Starlink**. Pick that poller, leave **Dish address**
+as `192.168.100.1`, and set **ISP name on the map and speed tests** to the name your Starlink WAN already has on the
+map and speed test page (`Starlink Satellite` by default). Tick **Allow control actions** only if admins should be
+able to reboot or stow the dish. Press **Test**, then **Save**.
+
+**What you get.** The integration page shows the dish's state, latency, ping drops over the last 15 minutes, how much
+of the sky is obstructed, throughput, dish alerts (thermal throttling, motors stuck, mast not vertical, slow Ethernet,
+water detected and others), firmware and software update state, with latency, drop and throughput graphs. The dish
+is also a device, **Starlink dish**, that turns red with the outage cause (*Obstructed*, *No satellites*, *Stowed*...)
+and amber when it raises an alert, so the usual *Device down* and *Platform reports a problem* alerts cover it. Three
+more rules watch link quality: **Starlink obstructed**, **Starlink dropping packets** and **Starlink latency high**
+(see [Alerts](alerts.md#built-in-rules)). Add the **Starlink** widget to a dashboard for the same figures at a glance.
+
+**Controls.** With control allowed, admins get **Reboot dish** (type the integration's name to confirm), **Stow dish**
+and **Unstow dish**, and **Reboot router** when a router address is set. Stowing lays the dish flat for moving it or
+clearing snow; Starlink internet stops until you unstow it.
+
+**What it can't do.** The dish's API doesn't need a login, but changing Wi-Fi names, passwords or other router
+settings does need the Starlink app's signed login, so VisCon1 doesn't offer them. If the dish can't be reached at
+all (unplugged, or the route is missing), the integration shows as failing and the *Integration failing* alert opens.

@@ -1,7 +1,7 @@
 ---
 title: Alerts and notifications
 summary: Work with open alerts, tune the built-in rules, build your own rules, and choose where alerts are sent.
-keywords: alerts, alarm, acknowledge, ack, resolved, history, rule, rule builder, built-in rules, threshold, severity, critical, warning, info, notification, email, teams, slack, webhook, smtp
+keywords: alerts, starlink obstructed, starlink drops, starlink latency, alarm, acknowledge, ack, resolved, history, rule, rule builder, built-in rules, threshold, severity, critical, warning, info, notification, email, teams, slack, webhook, smtp
 ---
 # Alerts and notifications
 
@@ -42,6 +42,9 @@ it must hold for, and its severity, or turn it off.
 | Wi-Fi weak signal | A wireless client's signal is below the threshold | -75 dBm, warning |
 | Wi-Fi high retries | A client retries more than the threshold share of its frames | warning |
 | Wi-Fi channel congested | A radio's channel utilisation is above the threshold | warning |
+| Starlink obstructed | The Starlink dish reports more of its sky view obstructed than the threshold | 2%, 3 polls, warning |
+| Starlink dropping packets | Starlink ping drops over the last 15 minutes are above the threshold | 5%, 2 polls, warning |
+| Starlink latency high | Starlink's average latency over the last 15 minutes is above the threshold | 100 ms, 3 polls, warning |
 
 ## Your own rules (admins)
 
