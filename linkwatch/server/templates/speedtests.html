@@ -2,7 +2,7 @@
 {% block title %}Speed tests{% endblock %}
 {% macro mbps(v) %}{% if v is none %}–{% elif v >= 100 %}{{ v|round|int }}{% else %}{{ v|round(1) }}{% endif %}{% endmacro %}
 {% macro ms(v) %}{% if v is none %}–{% elif v >= 10 %}{{ v|round|int }} ms{% else %}{{ v|round(1) }} ms{% endif %}{% endmacro %}
-{% macro how(src) %}{{ {'manual':'typed for this lane','range':'Settings > Internet providers','map':'gateway WAN on the map','lookup':'address lookup','speedtest':'reported by the test server'}.get(src, '') }}{% endmacro %}
+{% macro how(src) %}{{ {'manual':'typed for this lane','range':'your label for that address','asn':'your label for that network','map':'gateway WAN on the map','network':'from its network (AS)','lookup':'address lookup','speedtest':'reported by the test server'}.get(src, '') }}{% endmacro %}
 {% block content %}
 {% set admin = me and me.role == 'admin' %}
 <div class="head"><div><h1>Speed tests</h1>
@@ -44,6 +44,33 @@
 <div class="p empty-state"><h2>No speed test results yet</h2>
   <p>Turn on scheduled tests for a poller below, or press Run now. A test takes about half a minute.</p></div>
 {% endif %}
+
+<h2 style="margin:22px 0 10px" id="labels">Provider labels</h2>
+<div class="grid">
+<section class="p c7">
+  <div class="ph"><h2>Detected addresses</h2>{% if admin %}<form method="post" action="/speedtests/relabel" style="margin-left:auto"><button class="btn sm" type="submit" title="Look up every address again and reapply your labels">Look up again</button></form>{% endif %}</div>
+  <p class="help" style="margin-top:0">Each test records the public address the test server saw. VisCon1 looks up the network (AS) that owns it and names the provider from that. Label an address or its whole network to override the name, for example to call every Zscaler egress address "Zscaler".</p>
+  {% if unlabelled %}<div class="scroll"><table><thead><tr><th>Public address</th><th>Network</th><th>Shown as</th><th class="n">Tests</th>{% if admin %}<th>Label</th>{% endif %}</tr></thead><tbody>
+  {% for u in unlabelled %}
+    <tr><td class="mono">{{ u.ip }}<div class="dim" style="font-size:12px">{{ u.last|ago }}</div></td>
+      <td>{% if u.asn %}<span class="mono">AS{{ u.asn }}</span><div class="dim" style="font-size:12px">{{ u.holder or '' }}</div>{% else %}<span class="dim">{{ 'Not a public address' if not u.holder and u.ip.startswith(('10.','192.168.','100.64.','172.')) else 'Not looked up yet' }}</span>{% endif %}</td>
+      <td>{{ u.isp or '–' }}<div class="dim" style="font-size:12px">{{ how(u.how) }}</div></td><td class="n">{{ u.n }}</td>
+      {% if admin %}<td><form method="post" action="/speedtests/labels/add" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <input type="text" name="isp" placeholder="Provider name" value="{{ u.isp if u.isp and u.isp != 'Unknown ISP' else '' }}" maxlength="80" style="width:150px" aria-label="Provider name for {{ u.ip }}">
+        <select name="target" aria-label="Apply to" style="width:auto">{% if u.asn %}<option value="AS{{ u.asn }}">every address in AS{{ u.asn }}</option>{% endif %}<option value="{{ u.ip }}">this address only</option></select>
+        <button class="btn sm" type="submit">Save</button></form></td>{% endif %}</tr>
+  {% endfor %}</tbody></table></div>
+  {% else %}<p class="dim" style="margin:0">Every address seen in the last 90 days has a label of yours, or there are no results yet.</p>{% endif %}
+</section>
+<section class="p c5">
+  <div class="ph"><h2>Your labels</h2></div>
+  {% if admin %}<form method="post" action="/speedtests/labels" class="stack">
+    <label class="f">One per line<textarea name="labels" rows="7" spellcheck="false" class="mono" placeholder="AS22616 = Zscaler&#10;AS14593 = Starlink Satellite&#10;203.0.113.0/24 = Brightspeed Fiber&#10;24.0.0.0/12 = Spectrum Business">{{ labels }}</textarea>
+      <small><code>IP or range = name</code> or <code>AS number = name</code>. An address label wins over a network label. Address ranges are shared with Settings &gt; Internet providers, so the network map uses them too. A name typed for a lane in a poller's settings wins over both.</small></label>
+    <div class="actions"><button class="btn pri" type="submit">Save labels</button></div></form>
+  {% else %}<pre class="mono" style="white-space:pre-wrap;margin:0">{{ labels or 'No labels yet.' }}</pre>{% endif %}
+</section>
+</div>
 
 <h2 style="margin:22px 0 10px">Pollers</h2>
 <div class="grid">
@@ -99,7 +126,7 @@
 {% for r in history %}
   <tr><td class="nw">{{ r.ts|ago }}{% if r.trigger == 'manual' %} <span class="tag">manual</span>{% endif %}</td>
     <td>{{ names.get(r.poller_id, '?') }}{% if r.lane != 'default' %}<div class="dim mono" style="font-size:12px">{{ r.lane }}</div>{% endif %}</td>
-    <td>{{ r.isp or '–' }}{% if r.public_ip %}<div class="dim mono" style="font-size:12px" title="{{ r.org or '' }}">{{ r.public_ip }}</div>{% endif %}</td>
+    <td>{{ r.isp or '–' }}{% if r.public_ip %}<div class="dim mono" style="font-size:12px" title="{{ r.as_name or r.org or '' }}">{{ r.public_ip }}{% if r.asn %} · AS{{ r.asn }}{% endif %}</div>{% endif %}</td>
     {% if r.ok %}<td class="n">{{ mbps(r.download_mbps) }}</td><td class="n">{{ mbps(r.upload_mbps) }}</td><td class="n" title="{{ 'ICMP' if r.latency_from == 'icmp' else 'HTTP round trip' }}">{{ ms(r.ping_ms) }}</td>
       <td class="n">{{ ms(r.jitter_ms) }}</td><td class="n">{{ r.loss_pct|pct }}</td><td class="n">{{ r.bytes_used|bytes }}</td><td class="dim">{{ r.server or '' }}</td>
     {% else %}<td colspan="7" class="{{ 'wa' if r.skipped else 'bad' }}">{{ r.error or 'Failed' }}</td>{% endif %}</tr>

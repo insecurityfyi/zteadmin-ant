@@ -500,6 +500,8 @@ class SpeedTest(Base):
     isp_source: Mapped[str | None] = mapped_column(String(12))          # manual | range | map | lookup | speedtest
     public_ip: Mapped[str | None] = mapped_column(String(45))
     org: Mapped[str | None] = mapped_column(String(120))
+    asn: Mapped[int | None] = mapped_column(Integer)                    # origin AS of public_ip (RIPEstat)
+    as_name: Mapped[str | None] = mapped_column(String(255))            # its holder, e.g. "ZSCALER-SJC - Zscaler, Inc., US"
     server: Mapped[str | None] = mapped_column(String(120))
     server_url: Mapped[str | None] = mapped_column(String(300))
     download_mbps: Mapped[float | None] = mapped_column(Float)

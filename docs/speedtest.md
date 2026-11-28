@@ -35,17 +35,30 @@ run a test starts its first one 2 to 15 minutes after the schedule is turned on.
 
 ## Which ISP a result belongs to
 
+Each test records the public address the test server saw. If the server doesn't report one, the poller asks
+`https://www.cloudflare.com/cdn-cgi/trace` over the same lane. VisCon1 then looks up the network (AS) that announces
+the address (RIPEstat, cached for 30 days, the same lookup path probes use) and names the provider from it:
+`SPACEX-STARLINK` reads Starlink, `CHARTER` reads Spectrum, `ZSCALER` reads Zscaler.
+
 The first of these that gives an answer is used:
 
-1. The ISP name typed for the lane.
-2. **Settings > Internet providers**: the public address the test server saw is inside one of those ranges.
-3. The map: a gateway WAN whose address is that public address.
-4. The cached address lookup the map uses (RDAP).
-5. The network owner the speed test server reported. For example, "AS14593 Space Exploration Technologies" is shown
-   as Starlink and "Charter Communications" is shown as Spectrum.
+1. The ISP name typed for the lane in the poller's settings.
+2. Your label for an address or range, such as `203.0.113.0/24 = Brightspeed Fiber`.
+3. Your label for a network, such as `AS22616 = Zscaler` (every Zscaler egress address) or
+   `AS14593 = Starlink Satellite`.
+4. The map: a gateway WAN whose address is that public address.
+5. The network (AS) that announces the address.
+6. The address lookup the map uses (RDAP).
+7. The network owner the speed test server reported, if it reports one.
 
-Typing the ISP name for each lane is the most reliable choice, and it keeps the names the same as on the map
-(Brightspeed Fiber, Spectrum Business, Starlink Satellite).
+Set labels under **Provider labels** on the Speed tests page. The *Detected addresses* table lists every public
+address seen in the last 90 days with its network, and lets you label the address or its whole network in one step.
+Address ranges are shared with **Settings > Internet providers**, so the map uses them too. Saving labels relabels
+every stored result, and results that are still unknown are retried each time the page opens.
+
+If traffic leaves through a cloud security service such as Zscaler, the address belongs to that service, so the
+result is labelled Zscaler rather than the ISP underneath. Label the lane in the poller settings if you want the ISP's
+name instead.
 
 ## Testing each ISP
 

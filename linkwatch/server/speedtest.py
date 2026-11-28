@@ -5,14 +5,21 @@ Each poller runs librespeed-cli on its own schedule (see linkwatch/poller/speedt
 an ISP, worked out in this order (the first that answers wins):
 
 1. the ISP typed for that lane;
-2. Settings > Internet providers: the public address inside one of those ranges;
-3. the map: a gateway WAN whose address is the public address the test server saw;
-4. the cached RDAP lookup of that address (the same cache the map uses);
-5. the network owner the speed test server reported ("AS14593 Space Exploration Technologies" reads Starlink).
+2. a provider label for an IP range (shared with Settings > Internet providers) holding the public address;
+3. a provider label for the address's network (AS number), e.g. "AS22616 = Zscaler" for every Zscaler egress address;
+4. the map: a gateway WAN whose address is the public address the test server saw;
+5. the network that announces the address (origin AS holder from RIPEstat, cached 30 days):
+   "SPACEX-STARLINK - SpaceX Services, Inc." reads Starlink, "ZSCALER-SJC - Zscaler, Inc." reads Zscaler;
+6. the cached RDAP lookup of that address (the same cache the map uses);
+7. the network owner the speed test server reported, when it reports one.
+
+Results already stored are labelled again when the labels change, and results still unlabelled are retried when the
+Speed tests page is opened (a few lookups at a time).
 """
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import re
 from datetime import datetime, timedelta
@@ -24,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from . import events
 from . import isp as ispmod
+from .db import get_setting, set_setting
 from .models import Poller, SpeedTest, utcnow
 
 log = logging.getLogger("linkwatch.speedtest")
@@ -169,6 +177,58 @@ def poller_config(s: Session, poller: Poller) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ ISP labels
+ASN_SETTING = "isp_asn_labels"        # [{"asn": 22616, "isp": "Zscaler"}, ...]
+
+
+def asn_labels(s: Session) -> dict[int, str]:
+    try:
+        rows = json.loads(get_setting(s, ASN_SETTING) or "[]")
+    except (TypeError, ValueError):
+        return {}
+    return {int(r["asn"]): str(r["isp"]) for r in rows if isinstance(r, dict) and str(r.get("asn", "")).isdigit() and r.get("isp")} \
+        if isinstance(rows, list) else {}
+
+
+def parse_labels(text: str) -> tuple[list[dict], list[dict], list[str]]:
+    """'203.0.113.0/24 = Brightspeed Fiber' and 'AS22616 = Zscaler' lines -> (ranges, asn labels, bad lines)."""
+    asns, other, bad = [], [], []
+    for raw in (text or "").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        m = re.match(r"^AS\s*(\d{1,10})\s*(?:=|,|\t|\s)\s*(.+)$", line, re.IGNORECASE)
+        if m:
+            asns.append({"asn": int(m.group(1)), "isp": m.group(2).strip()[:80]})
+        else:
+            other.append(raw)
+    ranges, bad_ranges = ispmod.parse_ranges("\n".join(other))
+    return ranges, asns, bad + bad_ranges
+
+
+def labels_text(s: Session) -> str:
+    lines = [f"{r['cidr']} = {r['isp']}" for r in ispmod.ranges(s)]
+    lines += [f"AS{a} = {n}" for a, n in sorted(asn_labels(s).items())]
+    return "\n".join(lines)
+
+
+def save_labels(s: Session, ranges: list[dict], asns: list[dict]) -> None:
+    ispmod.set_ranges(s, ranges)
+    set_setting(s, ASN_SETTING, json.dumps(asns))
+
+
+def network(s: Session, ip: str | None, budget: int = 1) -> tuple[int | None, str | None]:
+    """(origin AS, holder) for a public address, from the RIPEstat cache path probes use; looks up at most ``budget``."""
+    if not ip or not ispmod.is_public(ip):
+        return None, None
+    from .paths import lookup
+    try:
+        row = lookup(s, [ip], budget=budget).get(ip)
+    except Exception:  # noqa: BLE001 - labelling must never lose a result
+        log.exception("AS lookup for %s failed", ip)
+        return None, None
+    return (row.asn, row.holder) if row is not None else (None, None)
+
+
 def _owner(org: str | None) -> str:
     """'AS14593 Space Exploration Technologies Corporation' -> 'Starlink'."""
     return ispmod.tidy(re.sub(r"^AS\d+\s+", "", (org or "").strip()))
@@ -186,17 +246,29 @@ def map_isps(s: Session) -> dict[str, str]:
 
 
 def resolve_isp(s: Session, typed: str | None, public_ip: str | None, org: str | None,
-                wan_isps: dict[str, str] | None = None) -> tuple[str, str]:
-    """(ISP, how) for one result; see the module docstring for the order."""
+                wan_isps: dict[str, str] | None = None, asn: int | None = None, holder: str | None = None,
+                labels: dict[int, str] | None = None) -> tuple[str, str]:
+    """(ISP, how) for one result; see the module docstring for the order. ``asn``/``holder`` come from ``network()``."""
     if typed:
         return typed, "manual"
     if public_ip:
         hit = ispmod.by_range(ispmod.ranges(s), public_ip)
         if hit:
             return hit, "range"
+    if asn:
+        hit = (asn_labels(s) if labels is None else labels).get(int(asn))
+        if hit:
+            return hit, "asn"
+    if public_ip:
         hit = (map_isps(s) if wan_isps is None else wan_isps).get(public_ip)
         if hit:
             return hit, "map"
+    if holder:
+        from .paths import provider
+        hit = ispmod.tidy(provider(holder))
+        if hit:
+            return hit, "network"
+    if public_ip:
         hit = ispmod.cached(s, public_ip)
         if hit:
             return hit, "lookup"
@@ -204,6 +276,49 @@ def resolve_isp(s: Session, typed: str | None, public_ip: str | None, org: str |
     if hit:
         return hit, "speedtest"
     return UNKNOWN, ""
+
+
+def relabel(s: Session, budget: int = 8, only_unknown: bool = True, limit: int = 5000) -> int:
+    """Work out the ISP again for stored results: after the labels change, or to retry ones still unknown.
+    Looks up at most ``budget`` new addresses. Returns how many results changed."""
+    q = select(SpeedTest).where((SpeedTest.public_ip.is_not(None)) | (SpeedTest.org.is_not(None)))
+    if only_unknown:
+        q = q.where((SpeedTest.isp.is_(None)) | (SpeedTest.isp == UNKNOWN) | (SpeedTest.asn.is_(None)))
+    rows = s.scalars(q.order_by(SpeedTest.ts.desc()).limit(limit)).all()
+    if not rows:
+        return 0
+    typed = {}
+    for p in s.scalars(select(Poller)):
+        for ln in settings(p)["lanes"]:
+            if ln.get("isp"):
+                typed[(p.id, lane_key(ln))] = ln["isp"]
+    wan, labels, changed = None, asn_labels(s), 0
+    nets: dict[str, tuple] = {}
+    for r in rows:
+        if r.public_ip and r.public_ip not in nets:
+            nets[r.public_ip] = network(s, r.public_ip, budget=1 if budget > 0 else 0)
+            budget -= 1
+        asn, holder = nets.get(r.public_ip or "", (None, None))
+        if r.public_ip and wan is None:
+            wan = map_isps(s)
+        name, how = resolve_isp(s, typed.get((r.poller_id, r.lane)), r.public_ip, r.org, wan or {}, asn, holder, labels)
+        if (name, how, asn, holder) != (r.isp, r.isp_source, r.asn, r.as_name):
+            r.isp, r.isp_source = name, how
+            r.asn, r.as_name = asn or r.asn, (holder or r.as_name or "")[:255] or None
+            changed += 1
+    return changed
+
+
+def unlabelled(s: Session, days: int = 90) -> list[dict[str, Any]]:
+    """Public addresses whose results were labelled automatically (or not at all), for the quick-label table."""
+    rows = s.execute(select(SpeedTest.public_ip, SpeedTest.asn, SpeedTest.as_name, SpeedTest.isp, SpeedTest.isp_source,
+                            func.count(SpeedTest.id), func.max(SpeedTest.ts))
+                     .where(SpeedTest.public_ip.is_not(None), SpeedTest.ts >= utcnow() - timedelta(days=days),
+                            SpeedTest.isp_source.notin_(("manual", "range", "asn")) | SpeedTest.isp_source.is_(None))
+                     .group_by(SpeedTest.public_ip, SpeedTest.asn, SpeedTest.as_name, SpeedTest.isp, SpeedTest.isp_source)
+                     .order_by(func.max(SpeedTest.ts).desc()).limit(20)).all()
+    return [{"ip": ip, "asn": asn, "holder": holder, "isp": isp, "how": how, "n": n, "last": last}
+            for ip, asn, holder, isp, how, n, last in rows]
 
 
 # ------------------------------------------------------------------ ingest
@@ -244,7 +359,9 @@ def ingest(s: Session, poller_id: int, item: dict[str, Any]) -> SpeedTest | None
     used = int(_num(item.get("bytes_sent"), 0, 1e12) or 0) + int(_num(item.get("bytes_received"), 0, 1e12) or 0)
     r.bytes_used = used or None
     if r.ok or ip or conf.get("isp"):
-        r.isp, r.isp_source = resolve_isp(s, conf.get("isp"), ip, r.org)
+        r.asn, holder = network(s, ip)
+        r.as_name = (holder or "")[:255] or None
+        r.isp, r.isp_source = resolve_isp(s, conf.get("isp"), ip, r.org, asn=r.asn, holder=holder)
     before = month_usage(s, poller_id).get(key, 0)
     s.add(r)
     s.flush()
