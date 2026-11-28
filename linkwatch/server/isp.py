@@ -52,6 +52,7 @@ ALIASES = [
     (r"google fiber", "Google Fiber"),
     (r"viasat", "Viasat"),
     (r"hughes", "HughesNet"),
+    (r"zscaler", "Zscaler"),
 ]
 
 

@@ -9,9 +9,15 @@
                 up: "#39e58c", warn: "#ffc23d", down: "#ff5a63", off: "#56677a", idle: "#2a3d50", wanLine: "#1e6f99", wanInk: "#bfe9ff" };
   const RING = { up: NOC.up, warn: NOC.warn, down: NOC.down, external: NOC.off, unknown: NOC.off, off: NOC.off };
   const ROLE = { Router: "#2f6fde", Firewall: "#d9483b", Switch: "#139a8c", Wireless: "#7c4dd8", Hypervisor: "#e07b16", NAS: "#3d8b3d",
-                 Storage: "#3d8b3d", Server: "#56677a" };
+                 Storage: "#3d8b3d", Server: "#56677a", Zscaler: "#2368f5" };
   const ISP_RING = { fiber: ["#4c9bff", "#8dc0ff"], cable: ["#22d3c5", "#5ff0e3"], satellite: ["#8f7cff", "#b6a9ff"],
-                     cellular: ["#ff9d4c", "#ffc08d"], globe: ["#4cc3ff", "#a6e3ff"] };
+                     cellular: ["#ff9d4c", "#ffc08d"], globe: ["#4cc3ff", "#a6e3ff"], zscaler: ["#2368f5", "#7aa5ff"] };
+  // Zscaler's mark (static/brand/zscaler-mark.svg, 32 px box), for ISP boxes named Zscaler and devices typed Zscaler
+  const ZS_BLUE = "#2368f5";
+  const ZS_MARK = "M28.3951 16.2228C28.7993 18.6396 26.6553 20.0017 24.4841 20.1587C23.1021 22.9404 18.2336 24.8188 14.0076 22.7956C12.2011 23.0631 11.2109 22.6209 10.4465 21.7773C11.9911 19.8315 16.6665 16.3289 22.3784 18.1366C25.4268 19.1018 26.2172 16.8342 25.4528 15.984C22.576 12.7844 16.0816 15.6645 15.8468 15.9044C18.3985 12.0823 27.5246 11.0099 28.3951 16.2228ZM19.6483 11.8303C19.6641 11.8247 17.5743 11.1028 14.6511 12.3388C14.5335 12.2961 14.4181 12.2474 14.3056 12.1929C17.117 10.3643 19.5817 9.58812 21.6885 9.88995C20.4127 8.45157 14.2819 7.39462 10.7694 10.8408C6.42709 10.0038 3.38993 13.607 3.56267 16.8972C3.73542 20.1875 7.40146 22.2361 9.49022 21.6811C9.54042 21.6745 9.59131 21.6745 9.64151 21.6811C10.1044 19.5064 11.9945 14.4472 19.6483 11.8303Z";
+  const zsMark = (parent, scale) => el("path", { d: ZS_MARK, fill: ZS_BLUE, transform: `scale(${scale}) translate(-16,-16.6)` }, parent);
+  // the cloud drawn inside every ISP box, about 32 x 22, centred on 0,0
+  const CLOUD = "M-11,10H11A7,7 0 0 0 12.5,-3.8A9.5,9.5 0 0 0 -5,-7A7,7 0 0 0 -12.5,0.5A5,5 0 0 0 -11,10Z";
   // Network-diagram style symbols, drawn here (no stencil artwork): line art in a 24 px box centred on 0,0.
   // Each is a list of [tag, attrs]; "fill" marks solid parts, everything else is stroked in the status colour.
   const P = d => ["path", { d }];
@@ -46,7 +52,7 @@
   GLYPH.WiredClient = [["rect", { x: -9, y: -9, width: 18, height: 12, rx: 1.5 }], P("M0,3V8M-5,8H5")];
   const BAND_SHORT = { "2.4 GHz": "2.4G", "5 GHz": "5G", "6 GHz": "6G", "60 GHz": "60G" };
   const rssiColor = v => v == null ? NOC.mute : v >= -67 ? NOC.up : v >= -75 ? NOC.warn : NOC.down;
-  // ISP circles: a glyph for how the line arrives
+  // ISP boxes: a cloud with a small glyph inside for how the line arrives
   const ISP_GLYPH = {
     satellite: [["rect", { x: -3.5, y: -3.5, width: 7, height: 7, rx: 1, transform: "rotate(-45)" }],
                 ["rect", { x: -13, y: -2.5, width: 7, height: 5, transform: "rotate(-45)" }], ["rect", { x: 6, y: -2.5, width: 7, height: 5, transform: "rotate(-45)" }],
@@ -104,7 +110,7 @@
       else { const a = 2 * Math.PI * i / Math.max(1, nodes.length); n.x = W / 2 + Math.cos(a) * W / 3 + Math.random() * 20; n.y = H / 2 + Math.sin(a) * H / 3 + Math.random() * 20; }
       n.vx = 0; n.vy = 0;
     });
-    // WAN uplinks get a longer spring so the Internet cloud sits clear of its gateway and the labels have room
+    // WAN uplinks get a longer spring so the ISP box sits clear of its gateway and the labels have room
     const L = links.map(l => ({ a: byId.get(l.source), b: byId.get(l.target), len: l.protocol === "wan" ? 2.4 : 1.35 })).filter(l => l.a && l.b);
     const k = Math.sqrt((W * H) / Math.max(1, nodes.length)) * 0.75;
     L.forEach(l => { l.rest = Math.max(k * l.len, l.a._rad + l.b._rad + 30); });
@@ -236,12 +242,18 @@
           glyph(g, GLYPH[n.wired ? "WiredClient" : "WifiClient"], "#b9c8d6", 0.62);
           labelY = 22;
         } else if (n.isp) {
-          // an ISP: a glowing circle with how the line arrives (fibre, cable, satellite...) and its name under it
+          // an ISP: a glowing box holding a cloud, with how the line arrives (fibre, cable, satellite...) inside the cloud
+          // and its name under it; Zscaler gets its own mark instead of the cloud
           const [ring, ink] = ISP_RING[n.kind] || ISP_RING.globe;
-          r = el("circle", { r: 27, fill: NOC.pill, stroke: n.status === "down" ? NOC.down : ring, "stroke-width": 2.5, filter: "url(#noc-glow)",
-            "stroke-dasharray": n.named ? "" : "4 3" }, g);
-          glyph(g, ISP_GLYPH[n.kind] || ISP_GLYPH.globe, ink, 1.25);
-          labelY = 45;
+          r = el("rect", { x: -36, y: -25, width: 72, height: 50, rx: 10, fill: NOC.pill, stroke: n.status === "down" ? NOC.down : ring, "stroke-width": 2.5,
+            filter: "url(#noc-glow)", "stroke-dasharray": n.named ? "" : "4 3" }, g);
+          if (n.kind === "zscaler") {
+            zsMark(g, 2);
+          } else {
+            el("path", { d: CLOUD, transform: "scale(1.45) translate(0,-1)", fill: ring, "fill-opacity": 0.14, stroke: ink, "stroke-width": 1.4, "stroke-linejoin": "round" }, g);
+            if (n.kind !== "globe" && ISP_GLYPH[n.kind]) { const gi = el("g", { transform: "translate(0,3)" }, g); glyph(gi, ISP_GLYPH[n.kind], ink, 0.65); }
+          }
+          labelY = 41;
         } else {
           r = el("circle", { r: 23, fill: NOC.panel, stroke: col, "stroke-width": 2.5, filter: ext ? "" : "url(#noc-glow)",
             "stroke-dasharray": ext ? "4 3" : "" }, g);
@@ -249,6 +261,8 @@
           if (ext) {
             const q = el("text", { "text-anchor": "middle", y: 5, "font-size": 14, "font-weight": 600, fill: NOC.mute, "font-family": css("--mono") }, g);
             q.textContent = "?";
+          } else if (n.type === "Zscaler") {
+            zsMark(g, 1.3);
           } else {
             glyph(g, GLYPH[n.ap ? "Wireless" : n.type] || GLYPH.Network, NOC.ink, 1.05);
           }

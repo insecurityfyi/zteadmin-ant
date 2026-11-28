@@ -16,7 +16,7 @@ Links come from:
 
 Gateways get one link per WAN uplink: from UniFi WANs, Meraki appliance uplinks,
 pfSense/VyOS gateways, ports an admin marked as Internet uplinks, or ports whose name says WAN/Internet. Each
-WAN ends at a circle for its ISP: the name an admin gave that WAN on the map page, else the ISP the API reports.
+WAN ends at a cloud box for its ISP: the name an admin gave that WAN on the map page, else the ISP the API reports.
 """
 from __future__ import annotations
 
@@ -281,9 +281,10 @@ def set_isp_names(s: Session, names: dict[str, str]) -> None:
 
 
 def isp_kind(name: str) -> str:
-    """Which glyph an ISP circle gets: satellite, fiber, cable, cellular, or a plain globe."""
+    """Which glyph an ISP box gets inside its cloud: zscaler, satellite, fiber, cable, cellular, or a plain globe."""
     n = (name or "").lower()
-    for kind, words in (("satellite", ("starlink", "satellite", "viasat", "hughes", "oneweb", "kuiper")),
+    for kind, words in (("zscaler", ("zscaler", "zero trust exchange")),
+                        ("satellite", ("starlink", "satellite", "viasat", "hughes", "oneweb", "kuiper")),
                         ("cellular", ("lte", "5g", "4g", "cellular", "t-mobile", "verizon wireless", "mobile")),
                         ("fiber", ("fiber", "fibre", "ftth", "fios", "brightspeed")),
                         ("cable", ("cable", "spectrum", "comcast", "xfinity", "cox", "docsis", "optimum"))):

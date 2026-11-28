@@ -19,14 +19,14 @@
 </div>
 {% include "_map_layers.html" %}
 <div class="p" id="wan-isps"><div class="ph"><h2>Internet uplinks and ISPs</h2></div>
-  <p class="sub">Each WAN is drawn to a circle for its ISP, with its speed and live throughput. Type the ISP for each WAN; WANs with the same name share a circle. Leave it empty to use the ISP found automatically: an IP range under <a href="/settings#isps">Settings</a>, what the gateway reports, or an online lookup of the WAN's public address. To add a WAN that is not listed, open its port and turn on <b>Internet uplink</b>.</p>
+  <p class="sub">Each WAN is drawn to a cloud box for its ISP, with its speed and live throughput. Type the ISP for each WAN; WANs with the same name share a box. Leave it empty to use the ISP found automatically: an IP range under <a href="/settings#isps">Settings</a>, what the gateway reports, or an online lookup of the WAN's public address. To add a WAN that is not listed, open its port and turn on <b>Internet uplink</b>.</p>
   {% if wans %}<form method="post" action="/map/isps"><div class="scroll"><table><thead><tr><th>Gateway</th><th>WAN</th><th>Speed</th><th>Now</th><th>Detected ISP</th><th>ISP on the map</th></tr></thead><tbody>
   {% for w in wans %}<tr><td><a href="/devices/{{ w.source }}">{{ w.gateway }}</a></td><td>{{ w.wan or w.a_port }}{% if w.up == false %} <span class="pill down">down</span>{% endif %}</td>
     <td class="mono">{{ w.speed_label or '—' }}</td><td class="mono">{% if w.down_bps is not none or w.up_bps is not none %}↓{{ w.down_bps|bps }} ↑{{ w.up_bps|bps }}{% else %}—{% endif %}</td>
     <td>{{ w.isp_detected or '—' }}{% if w.isp_detected %} <span class="sub">({{ {'range': 'IP range', 'gateway': 'from the gateway', 'lookup': 'lookup of ' ~ (w.wan_ip or '')}.get(w.detected_source, 'found automatically') }})</span>{% endif %}</td>
     <td><input type="hidden" name="key" value="{{ w.wan_key }}"><input name="isp" value="{{ w.isp if w.isp_source == 'manual' else '' }}" placeholder="{{ w.isp_detected or 'e.g. Brightspeed Fiber' }}" aria-label="ISP for {{ w.gateway }} {{ w.wan }}" list="isp-names" style="width:220px"></td></tr>{% endfor %}
   </tbody></table></div>
-  <datalist id="isp-names"><option>Brightspeed Fiber</option><option>Spectrum Business</option><option>Starlink Satellite</option>{% for w in wans if w.isp %}<option>{{ w.isp }}</option>{% endfor %}</datalist>
+  <datalist id="isp-names"><option>Brightspeed Fiber</option><option>Spectrum Business</option><option>Starlink Satellite</option><option>Zscaler</option>{% for w in wans if w.isp %}<option>{{ w.isp }}</option>{% endfor %}</datalist>
   <div class="actions" style="margin-top:10px"><button class="btn" type="submit">Save ISP names</button></div></form>
   {% else %}<p class="sub">No WAN uplinks found yet.</p>{% endif %}
 </div>
