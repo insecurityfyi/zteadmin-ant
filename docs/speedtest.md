@@ -26,7 +26,7 @@ Open **Speed tests**, then **Settings** under a poller.
 | How often | every 6 hours | 1 to 24 hours. |
 | Random offset | ± 20 minutes | Moves each run a little so tests don't always land on the same minute. |
 | Order | all lanes back to back | Or **take turns**: one lane per run, so with 3 lanes every 6 hours an ISP is tested every 2 hours and each ISP still once every 6 hours. Lanes never overlap either way. |
-| Lanes | the default route | Up to 4. Each binds to an interface (`ens192.20`), a source address, or `default`. Only the listed lanes are tested. See "Testing each ISP" below. |
+| Lanes | the default route | Up to 4. Pick them from the poller's **Interfaces** table, or type them in Settings. Each binds to an interface (`ens192.20`), a source address, or `default`. Only the listed lanes are tested. See "Testing each ISP" below. |
 | Paused | off | Per lane: keeps its settings and history but stops testing it, including Run now. |
 | Length | 10 seconds per direction | 5 seconds is a light test for metered links. |
 | Monthly cap (GB) | none | Per lane. See "Data caps" below. |
@@ -108,7 +108,13 @@ the poller binds each lane to its VLAN, so a test can't take another path.
 4. **Poller.** The poller container uses host networking, so it sees the VLAN interfaces directly. Binding to an
    interface needs no extra capabilities on Linux 5.7 or later (CentOS Stream 9 runs 5.14). Update the poller so it
    has interface binding.
-5. **VisCon1.** Open **Speed tests**, set this poller as the **Source of truth**, then in its **Settings**:
+5. **VisCon1.** Open **Speed tests**. Under the poller, the **Interfaces** table lists the interfaces the poller
+   reported when it connected. Press **Detect ISPs** to see the public address each one reaches the internet from and
+   the provider that owns it (no speed test runs, just a few hundred bytes per interface). Tick the interfaces to test,
+   check or change the ISP names, tick **Run on a schedule** and **Source of truth for speed tests**, and press
+   **Use as lanes**. Two or more lanes take turns automatically.
+
+   Or set the lanes by hand: set this poller as the **Source of truth**, then in its **Settings**:
    - Lane 1: `ens192.10`, ISP `Brightspeed Fiber`
    - Lane 2: `ens192.20`, ISP `Spectrum Business`
    - Lane 3: `ens192.30`, ISP `Starlink Satellite`, a monthly cap, 5-second tests, download only if you like

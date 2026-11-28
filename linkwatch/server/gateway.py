@@ -319,6 +319,28 @@ class Hub:
             if p:
                 p.features = feats
 
+    def _interfaces(self, poller_id: int, found, probed: bool) -> list[dict]:
+        from . import speedtest
+        with self.db.session() as s:
+            p = s.get(Poller, poller_id)
+            return speedtest.store_interfaces(s, p, found, probed) if p else []
+
+    async def detect_interfaces(self, poller_id: int, timeout: float = 25.0) -> dict:
+        """Ask a poller for its interfaces and the public address each one reaches the internet from."""
+        ws = self.conns.get(poller_id)
+        if ws is None:
+            return {"error": "The poller is not connected."}
+        req = secrets.token_hex(8)
+        fut = asyncio.get_running_loop().create_future()
+        self.tests[req] = fut
+        try:
+            await ws.send_text(json.dumps({"type": "speedtest_detect", "req": req}))
+            return await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            return {"error": f"No answer from the poller within {timeout:.0f} seconds. Refresh in a minute to see what it found."}
+        finally:
+            self.tests.pop(req, None)
+
     def _ingest(self, poller_id: int, batch: dict) -> None:
         with self.db.session() as s:
             alerter = ingest_batch(s, poller_id, batch)
@@ -394,6 +416,8 @@ class Hub:
                                             hostname=str(msg.get("hostname") or "")[:255] or None, integrations=kinds,
                                             build=str(msg.get("build") or "")[:64] or None)
                     await asyncio.to_thread(self._set_features, poller.id, feats)
+                    if isinstance(msg.get("interfaces"), list):
+                        await asyncio.to_thread(self._interfaces, poller.id, msg["interfaces"], False)
                     await asyncio.to_thread(self._check_support, poller.id, kinds)
                 elif t == "results":
                     await asyncio.to_thread(self._ingest, poller.id, msg)
@@ -404,6 +428,11 @@ class Hub:
                     fut = self.tests.get(str(msg.get("req") or ""))
                     if fut is not None and not fut.done():
                         fut.set_result(msg)
+                elif t == "speedtest_interfaces":
+                    rows = await asyncio.to_thread(self._interfaces, poller.id, msg.get("interfaces"), True)
+                    fut = self.tests.get(str(msg.get("req") or ""))
+                    if fut is not None and not fut.done():
+                        fut.set_result({"interfaces": rows})
                 elif t == "rpc_result":
                     self._rpc_result(poller.id, msg)
                 elif t == "update_result":

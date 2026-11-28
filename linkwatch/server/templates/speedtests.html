@@ -97,6 +97,29 @@
       <td class="dim">{% if ln.per_test %}~{{ ln.per_test|bytes }} a test{% if cfg.enabled %}, ~{{ ln.projected|bytes }} a month{% if ln.cap and ln.projected > ln.cap %} <span class="wa">(over the cap: tests stop when it's reached)</span>{% endif %}{% endif %}{% else %}–{% endif %}</td>
       {% if admin %}<td>{% if c.supported and c.lanes|length > 1 and not ln.off %}<form method="post" action="/speedtests/run"><input type="hidden" name="poller_id" value="{{ p.id }}"><input type="hidden" name="lane" value="{{ ln.key }}"><input type="hidden" name="next" value="/speedtests#poller-{{ p.id }}"><button class="btn sm" type="submit">Run this lane</button></form>{% endif %}</td>{% endif %}</tr>
   {% endfor %}</tbody></table></div>
+  {% if admin and c.supported %}{% set ifs = (p.interfaces or {}).get('list') or [] %}{% set lanemap = {} %}{% for ln in c.lanes %}{% set _ = lanemap.update({ln.key: ln}) %}{% endfor %}
+  <form method="post" action="/speedtests/{{ p.id }}/interfaces" class="stack" style="margin-top:14px" id="ifaces-{{ p.id }}">
+    <div class="ph" style="margin:0"><h3 style="margin:0;font-size:14px">Interfaces</h3>
+      <span class="sub">{% if c.probed_at %}ISPs detected {{ c.probed_at|ago }}{% elif ifs %}Press Detect ISPs to see where each interface leaves{% endif %}</span>
+      {% if c.ifaces_ok %}<button class="btn sm" type="submit" formaction="/speedtests/{{ p.id }}/detect" style="margin-left:auto" title="Look up the public address each interface reaches the internet from (a few hundred bytes each, no speed test)">Detect ISPs</button>{% endif %}</div>
+    {% if not c.ifaces_ok %}<p class="dim" style="margin:0">Update this poller to pick its lanes from a list of its interfaces. Until then, type interface names in Settings below.</p>
+    {% elif not ifs %}<p class="dim" style="margin:0">The poller hasn't reported its interfaces yet. It does when it connects.</p>
+    {% else %}
+    <div class="scroll"><table><thead><tr><th>Test</th><th>Interface</th><th>Leaves from</th><th>ISP name</th></tr></thead><tbody>
+    {% for i in ifs %}{% set ln = lanemap.get(i.name) %}
+      <tr><td><input type="checkbox" name="use" value="{{ i.name }}" {% if ln %}checked{% endif %} aria-label="Test {{ i.name }}"></td>
+        <td><span class="mono">{{ i.name }}</span>{% if not i.up %} <span class="tag">down</span>{% endif %}<div class="dim mono" style="font-size:12px">{{ i.ipv4 or 'no IPv4 address' }}</div></td>
+        <td>{% if i.public_ip %}<span class="mono">{{ i.public_ip }}</span>{% if i.asn %}<div class="dim" style="font-size:12px">AS{{ i.asn }} {{ i.as_name or '' }}</div>{% endif %}{% elif c.probed_at %}<span class="dim">no internet on this interface</span>{% else %}<span class="dim">–</span>{% endif %}</td>
+        <td><input type="text" name="isp_{{ i.name }}" value="{{ (ln.isp if ln and ln.isp else i.isp) or '' }}" placeholder="Detect automatically" maxlength="80" style="min-width:170px" aria-label="{{ i.name }} ISP name"></td></tr>
+    {% endfor %}</tbody></table></div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">
+      <label class="chk"><input type="checkbox" name="enable" {% if cfg.enabled or not c.lanes %}checked{% endif %}> Run on a schedule</label>
+      <label class="chk"><input type="checkbox" name="source" {% if p.id == source %}checked{% endif %}> Source of truth for speed tests</label>
+      <button class="btn pri sm" type="submit" style="margin-left:auto">Use as lanes</button></div>
+    <small>Each ticked interface becomes a lane with that ISP name, and two or more lanes take turns. Other lanes are removed; caps, test length and download only stay as they were. Up to {{ max_lanes }}.</small>
+    {% endif %}
+  </form>
+  {% endif %}
   {% if admin %}
   <details style="margin-top:12px" {% if edit == p.id %}open{% endif %}><summary class="btn sm" style="display:inline-block">Settings</summary>
     <form method="post" action="/speedtests/{{ p.id }}/settings" class="stack" style="margin-top:12px">
@@ -111,13 +134,14 @@
         <small>Add a lane per ISP. Bind it to the VLAN interface whose default route goes out that ISP (such as <code>ens192.20</code>), or to an address on the poller that the gateway routes out that ISP. Type <code>default</code> to test the poller's normal route. Only the lanes listed here are tested (see <a href="https://github.com/insecurityfyi/zteadmin-ant/blob/main/docs/speedtest.md" target="_blank" rel="noopener">testing each ISP</a>).</small>
         <div class="scroll"><table><thead><tr><th>Interface or source address</th><th>ISP name</th><th>Length</th><th>Monthly cap (GB)</th><th>Download only</th><th>Paused</th></tr></thead><tbody>
         {% for i in range(max_lanes) %}{% set ln = cfg.lanes[i] if i < cfg.lanes|length else none %}
-          <tr><td><input type="text" name="lane{{ i }}_source" value="{{ (ln.source or 'default') if ln else '' }}" placeholder="{{ 'ens192.' ~ (i + 1) * 10 }}" style="min-width:140px" aria-label="Lane {{ i + 1 }} interface or source address"></td>
+          <tr><td><input type="text" name="lane{{ i }}_source" value="{{ (ln.source or 'default') if ln else '' }}" placeholder="{{ 'ens192.' ~ (i + 1) * 10 }}" list="ifl-{{ p.id }}" style="min-width:140px" aria-label="Lane {{ i + 1 }} interface or source address"></td>
             <td><input type="text" name="lane{{ i }}_isp" value="{{ ln.isp if ln else '' }}" placeholder="Detect automatically" maxlength="80" style="min-width:170px" aria-label="Lane {{ i + 1 }} ISP"></td>
             <td><select name="lane{{ i }}_duration" style="min-width:150px" aria-label="Lane {{ i + 1 }} test length">{% for k, v in durations.items() %}<option value="{{ k }}" {% if (ln.duration if ln else 10) == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></td>
             <td><input type="number" step="any" min="0" name="lane{{ i }}_cap_gb" value="{{ ln.cap_gb if ln and ln.cap_gb else '' }}" placeholder="No cap" style="width:110px" aria-label="Lane {{ i + 1 }} monthly cap in GB"></td>
             <td><input type="checkbox" name="lane{{ i }}_no_upload" {% if ln and ln.no_upload %}checked{% endif %} aria-label="Lane {{ i + 1 }} download only"></td>
             <td><input type="checkbox" name="lane{{ i }}_off" {% if ln and ln.off %}checked{% endif %} aria-label="Lane {{ i + 1 }} paused"></td></tr>
         {% endfor %}</tbody></table></div>
+        <datalist id="ifl-{{ p.id }}"><option value="default">{% for i in (p.interfaces or {}).get('list') or [] %}<option value="{{ i.name }}">{{ i.ipv4 or '' }}{% if i.isp %} · {{ i.isp }}{% endif %}</option>{% endfor %}</datalist>
         <small>On a metered or capped link such as Starlink, set a monthly cap, a shorter test and a longer schedule. A 10-second test on a 300 Mbps link uses roughly 0.4 GB, so every 6 hours is about 50 GB a month. When a lane reaches its cap, its scheduled tests stop until the 1st of next month (UTC).</small>
       </fieldset>
       <div class="actions"><button class="btn pri" type="submit">Save</button></div>

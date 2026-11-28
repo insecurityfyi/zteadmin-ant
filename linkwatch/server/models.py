@@ -56,6 +56,7 @@ class Poller(Base):
     features: Mapped[list | None] = mapped_column(JSON)        # optional tools its image has, e.g. ["mtr"]
     build: Mapped[str | None] = mapped_column(String(64))       # image build id (e.g. sha-0123abcd4567), "dev" for local builds
     speedtest: Mapped[dict | None] = mapped_column(JSON)       # speed test schedule and lanes (see speedtest.py)
+    interfaces: Mapped[dict | None] = mapped_column(JSON)      # host interfaces it reported, for speed test lanes
 
 
 class PollerCommand(Base):
