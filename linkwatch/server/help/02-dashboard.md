@@ -1,7 +1,7 @@
 ---
 title: Dashboard
 summary: Arrange your own grid of widgets, change the time range and set a default layout for everyone.
-keywords: overview, home, widgets, customise, customize, layout, grid, navy console, status cards, health score, traffic graph, note
+keywords: overview, starlink widget, home, widgets, customise, customize, layout, grid, navy console, status cards, health score, traffic graph, note
 ---
 # Dashboard
 
@@ -48,6 +48,7 @@ The **Last 24 hours** menu next to Customise changes the time range of every gra
 | Health sensors | Sensors in alarm, then the highest readings | Sensor type, rows |
 | Network map | The neighbour map | Site, height |
 | Speed tests by ISP | The latest download, upload, latency, jitter and loss per ISP, with a history graph | Graph (download, upload, latency or loss), show graph, poller (blank means the source of truth) |
+| Starlink | Each Starlink dish: online or the outage cause, latency, ping drops, obstruction and throughput, with a latency and drops graph | Show graph |
 | Note | Your own text. Links are clickable | Text |
 
 The **Speed tests by ISP** widget shows the results of the [source of truth](speed-tests.md#source-of-truth) poller

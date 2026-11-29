@@ -247,6 +247,13 @@ def load_speedtest(s: Session, o: dict) -> dict:
             "series": [g["spec"] for g in isps], "chart": o.get("chart") != "off"}
 
 
+def load_starlink(s: Session, o: dict) -> dict:
+    """Each Starlink dish: online state, latency, drops, obstruction and throughput now, and a latency/drops graph."""
+    from . import starlink
+    dishes = [starlink.summary(i) for i in starlink.integrations(s)]
+    return {"dishes": dishes, "chart": o.get("chart") != "off" and bool(dishes)}
+
+
 def load_note(s: Session, o: dict) -> dict:
     return {"text": str(o.get("text") or "")[:2000]}
 
@@ -290,6 +297,9 @@ WIDGETS: dict[str, Widget] = {
                              default="download"),
                          Opt("chart", "Show graph", choices=(("", "Yes"), ("off", "No, table only"))),
                          Opt("poller_id", "Poller (blank: the source of truth)", "poller")]),
+    "starlink": Widget("Starlink", 4, load_starlink,
+                       "Each Starlink dish: online or the outage cause, latency, ping drops, obstruction and throughput, with a graph.",
+                       [Opt("chart", "Show graph", choices=(("", "Yes"), ("off", "No")))]),
     "device_table": Widget("Devices", 12, load_device_table, "Every device with status, site, poller, CPU, memory and last poll; searchable, a page at a time.",
                            [Opt("limit", "Rows per page", "number", default=10)]),
 }

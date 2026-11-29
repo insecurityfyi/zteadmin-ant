@@ -110,7 +110,7 @@
   {% if c.isps %}
   <div class="scroll"><table><thead><tr><th>ISP</th><th class="n">Down</th><th class="n">Up</th><th class="n">Latency</th><th class="n">Jitter</th><th class="n">Loss</th><th></th></tr></thead><tbody>
   {% for g in c.isps %}{% set r = g.latest %}
-    <tr><td><span class="dot" style="background:{{ g.color }}"></span> <b>{{ g.isp }}</b>{% if g.avg_down is not none %}<div class="dim" style="font-size:12px">7-day avg {{ mb(g.avg_down) }} / {{ mb(g.avg_up) }} Mbps</div>{% endif %}</td>
+    <tr><td><span class="dot" style="background:{{ g.color }}"></span> <b>{{ g.isp }}</b>{% if g.avg_down is not none %}<div class="dim" style="font-size:12px">7-day avg {{ mb(g.avg_down) }} / {{ mb(g.avg_up) }} Mbps</div>{% endif %}{% if g.starlink %}<div style="font-size:12px"><a href="{{ g.starlink.href }}" class="{{ 'bad' if g.starlink.status == 'down' else 'dim' }}">Dish: {{ g.starlink.line }}</a></div>{% endif %}</td>
       <td class="n">{{ mb(r.download_mbps) }} <span class="dim">Mbps</span></td><td class="n">{{ mb(r.upload_mbps) }} <span class="dim">Mbps</span></td>
       <td class="n">{{ ms(r.ping_ms) }} <span class="dim">ms</span></td><td class="n">{{ ms(r.jitter_ms) }} <span class="dim">ms</span></td>
       <td class="n {{ 'bad' if (r.loss_pct or 0) >= 2 else '' }}">{{ r.loss_pct|pct }}</td><td class="dim mono nw">{{ r.ts|ago }}</td></tr>
@@ -119,6 +119,18 @@
   <div class="fig" data-src="/ui/metrics/speedtest?metric={{ c.metric }}{{ '&poller=' ~ c.poller_id if c.poller_id }}" data-range="7d" data-connect="1" data-dots="1" data-h="180"
     {% if c.unit == '%' %}data-suffix="%"{% elif c.unit == 'ms' %}data-unit="ms"{% else %}data-suffix="{{ c.unit }}"{% endif %} data-label="{{ c.label }} by ISP" data-series='{{ c.series|tojson }}'></div>{% endif %}
   {% else %}<p class="dim" style="margin:0">No speed test results yet. <a href="/speedtests">Turn on scheduled tests</a> for a poller, or run one now.</p>{% endif %}
+{% elif w.type == 'starlink' %}
+  {% for d in c.dishes %}
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span class="dot {{ {'up':'d-up','warn':'d-warn','down':'d-down'}.get(d.status, 'd-off') }}"></span><a href="{{ d.href }}"><b>{{ d.name }}</b></a><span class="{{ 'bad' if d.status == 'down' else 'dim' }}" style="margin-left:auto;font-size:13px">{{ d.state }}</span></div>
+  <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:8px">
+    <span>Latency <b>{{ '%.0f ms'|format(d.latency_ms) if d.latency_ms is not none else '–' }}</b></span>
+    <span>Drops <b class="{{ 'bad' if (d.drop_pct or 0) >= 5 else '' }}">{{ '%.1f%%'|format(d.drop_pct) if d.drop_pct is not none else '–' }}</b></span>
+    <span>Obstructed <b class="{{ 'wa' if (d.obstructed_pct or 0) >= 2 else '' }}">{{ '%.1f%%'|format(d.obstructed_pct) if d.obstructed_pct is not none else '–' }}</b></span>
+    <span>Now <b>{{ d.down_bps|bps if d.down_bps is not none else '–' }}</b> ↓ <b>{{ d.up_bps|bps if d.up_bps is not none else '–' }}</b> ↑</span></div>
+  {% if d.alerts %}<p class="wa" style="margin:0 0 8px;font-size:13px">{{ d.alerts|join(', ') }}</p>{% endif %}
+  {% if c.chart and loop.first %}<div class="legend" style="margin:4px 0 6px"><span><i style="background:var(--s1)"></i>Latency (ms)</span><span><i style="background:#d97706"></i>Drops (%)</span></div>
+  <div class="fig" data-src="/ui/metrics/integration/{{ d.id }}/link" data-unit="num" data-h="140" data-label="Starlink latency and drops" data-series='[{"key":"a","color":"var(--s1)"},{"key":"b","color":"#d97706","area":false}]'></div>{% endif %}
+  {% else %}<p class="dim" style="margin:0">No Starlink dish yet. <a href="/integrations/new?kind=starlink">Add the Starlink integration</a> on a poller that can reach 192.168.100.1.</p>{% endfor %}
 {% elif w.type == 'note' %}
   {% if c.text %}<div class="note" style="white-space:pre-wrap;overflow-wrap:anywhere">{{ c.text|urlize(40, true) }}</div>{% else %}<p class="dim" style="margin:0">Add some text in this widget's settings.</p>{% endif %}
 {% endif %}

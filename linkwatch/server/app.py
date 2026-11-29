@@ -326,6 +326,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     from .zsai_views import router as zsai_router
     from .integration_views import router as integration_views_router
     from .nas_views import router as nas_router
+    from .starlink import router as starlink_router
     from .nss_views import router as nss_router
     from .nms_views import router as nms_router
     from .oid_views import router as oid_router
@@ -359,6 +360,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(rdp_router)
     app.include_router(hypervisor_router)
     app.include_router(nas_router)
+    app.include_router(starlink_router)
     app.include_router(zscaler_ai_router)
     app.include_router(zsai_router)
     app.include_router(nss_router)       # Zscaler Cloud NSS ingest and user activity

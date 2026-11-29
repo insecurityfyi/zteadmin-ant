@@ -28,6 +28,7 @@
       <span>Loss <b class="{{ 'bad' if (r.loss_pct or 0) >= 2 else '' }}">{{ r.loss_pct|pct }}</b></span></div>
     <p class="help" style="margin:8px 0 0">7-day average {{ mbps(g.avg_down) }} down, {{ mbps(g.avg_up) }} up, {{ ms(g.avg_ping) }} · {{ g.n }} test{{ '' if g.n == 1 else 's' }}
       · from {{ names.get(r.poller_id, 'a poller') }}{% if r.lane != 'default' %} via {{ r.lane }}{% endif %}{% if r.isp_source %} · ISP {{ how(r.isp_source) }}{% endif %}</p>
+    {% if g.starlink %}{% set sl = g.starlink %}<p class="help" style="margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line)"><span class="dot {{ {'up':'d-up','warn':'d-warn','down':'d-down'}.get(sl.status, 'd-off') }}"></span> <a href="{{ sl.href }}"><b>Dish now</b></a>: {{ sl.state }}{% if sl.status in ('up', 'warn') %}{% if sl.latency_ms is not none %} · {{ '%.0f'|format(sl.latency_ms) }} ms{% endif %}{% if sl.drop_pct is not none %} · {{ '%.1f'|format(sl.drop_pct) }}% drops{% endif %}{% if sl.obstructed_pct is not none %} · {{ '%.1f'|format(sl.obstructed_pct) }}% obstructed{% endif %}{% endif %}{% if sl.alerts %} · <span class="wa">{{ sl.alerts|join(', ') }}</span>{% endif %}</p>{% endif %}
   </section>
 {% endfor %}
 {% for key in ['download', 'upload', 'latency', 'loss'] %}{% set m = metrics[key] %}

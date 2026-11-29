@@ -1,0 +1,62 @@
+{# Starlink: the dish (and optionally the router) from the local API, with reboot and stow. #}
+{% from "_iv.html" import chart, legend, yesno %}
+{% import "_hv.html" as hv with context %}
+{% set d = data.dish or {} %}{% set h = data.history or {} %}{% set r = data.router %}
+{% set warn = (d.alerts or [])|selectattr('warn')|list %}
+{% set info_alerts = (d.alerts or [])|rejectattr('warn')|list %}
+{% set drop = h.drop_pct if h.drop_pct is not none else d.drop_pct %}
+{% macro sl_act(name, cls='btn') %}{% set a = sl_actions[name] %}<form class="inline" method="post" action="/integrations/{{ integ.id }}/starlink/action"{% if a.confirm %} data-confirm="{{ a.confirm }}" data-expect="{{ integ.name }}" data-title="{{ a.label }}?" data-help="{{ a.help }}"{% endif %}><input type="hidden" name="action" value="{{ name }}"><input type="hidden" name="confirm" value=""><input type="hidden" name="confirm_text" value=""><button class="{{ cls }}{{ ' danger' if a.confirm == 'typed' else '' }}" type="submit" title="{{ a.help }}">{{ a.label }}</button></form>{% endmacro %}
+<div class="kpis" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+  <div class="kpi"><span>Dish</span><b class="{{ 'okc' if d.online else 'bad' }}">{{ 'Online' if d.online else 'Offline' }}</b><em>{% if not d.online %}{{ d.outage_cause or 'unknown' }}{% if d.outage_since %} since {{ d.outage_since|ts }}{% endif %}{% elif warn %}<span class="wa">{{ warn|map(attribute='label')|join(', ') }}</span>{% else %}no alerts{% endif %}</em></div>
+  <div class="kpi"><span>Latency</span><b class="{{ 'wa' if (d.latency_ms or 0) > 100 else '' }}">{{ '%.0f ms'|format(d.latency_ms) if d.latency_ms is not none else '–' }}</b><em>{% if h.latency_ms is not none %}15-min average {{ '%.0f'|format(h.latency_ms) }} ms{% else %}to the Starlink PoP{% endif %}</em></div>
+  <div class="kpi"><span>Ping drops</span><b class="{{ 'bad' if (drop or 0) >= 5 else '' }}">{{ '%.1f%%'|format(drop) if drop is not none else '–' }}</b><em>{% if h.seconds %}last {{ (h.seconds / 60)|round|int }} min · {{ h.outage_s }} s offline{% else %}now{% endif %}</em></div>
+  <div class="kpi"><span>Obstructed</span><b class="{{ 'wa' if (d.obstructed_pct or 0) >= 2 else '' }}">{{ '%.1f%%'|format(d.obstructed_pct) if d.obstructed_pct is not none else '–' }}</b><em>{{ 'blocked right now' if d.currently_obstructed else 'of the sky view' }}</em></div>
+  <div class="kpi"><span>Throughput now</span><b>{{ d.down_bps|bps if d.down_bps is not none else '–' }}</b><em>down · {{ d.up_bps|bps if d.up_bps is not none else '–' }} up</em></div>
+</div>
+{% if sl_admin %}
+<div class="p" style="padding:12px 16px"><div class="ph" style="margin:0"><h2>Controls</h2>
+  {% if not sl_control %}<span class="sub">Off. Tick <i>Allow control actions</i> in <a href="/integrations/{{ integ.id }}">the settings</a> to reboot or stow from here.</span>
+  {% elif sl_offline %}<span class="sub wa">{{ sl_offline }}</span>
+  {% else %}<div class="actions" style="margin-left:auto">{{ sl_act('dish_reboot') }}{% if d.stow_requested or d.outage_cause == 'Stowed' %}{{ sl_act('dish_unstow') }}{% else %}{{ sl_act('dish_stow') }}{% endif %}{% if sl_router %}{{ sl_act('router_reboot') }}{% endif %}</div>{% endif %}</div></div>
+{{ hv.scaffolding(integ) }}
+{% endif %}
+<div class="grid">
+  <div class="p c6"><div class="ph"><h2>Latency and drops</h2></div>{{ legend([('Latency (ms)', 'var(--s1)'), ('Drops (%)', '#d97706')]) }}
+    {{ chart(integ.id, 'link', [{"key":"a","color":"var(--s1)"},{"key":"b","color":"#d97706","area":false}], 'num', 170, 'Latency and drops') }}</div>
+  <div class="p c6"><div class="ph"><h2>Throughput</h2><span class="sub">what the dish is carrying, not its capacity</span></div>{{ legend([('Down', 'var(--s1)'), ('Up', 'var(--s2)')]) }}
+    {{ chart(integ.id, 'throughput', [{"key":"a","color":"var(--s1)"},{"key":"b","color":"var(--s2)","area":false}], 'bps', 170, 'Throughput') }}</div>
+  <div class="p c6"><div class="ph"><h2>Dish</h2></div>
+    <dl class="kv">
+      {% if d.id %}<dt>ID</dt><dd class="mono">{{ d.id }}</dd>{% endif %}
+      {% if d.hardware %}<dt>Hardware</dt><dd>{{ d.hardware }}</dd>{% endif %}
+      {% if d.software %}<dt>Firmware</dt><dd class="mono" style="overflow-wrap:anywhere">{{ d.software }}</dd>{% endif %}
+      {% if d.update_state %}<dt>Software update</dt><dd>{{ d.update_state }}{% if d.reboot_ready %} · <span class="wa">ready to reboot</span>{% endif %}</dd>{% endif %}
+      {% if d.uptime_s is not none %}<dt>Uptime</dt><dd>{{ d.uptime_s|duration }}</dd>{% endif %}
+      <dt>State</dt><dd>{{ d.state or '–' }}{% if d.seconds_to_slot is not none and d.seconds_to_slot > 0 %} · next satellite in {{ '%.0f'|format(d.seconds_to_slot) }} s{% endif %}</dd>
+      {% if d.snr_ok is not none %}<dt>Signal above noise floor</dt><dd>{{ yesno(d.snr_ok) }}</dd>{% endif %}
+      {% if d.azimuth is not none %}<dt>Pointing</dt><dd>azimuth {{ d.azimuth }}°, elevation {{ d.elevation }}°</dd>{% endif %}
+      {% if d.eth_speed_mbps %}<dt>Ethernet</dt><dd class="{{ 'wa' if d.eth_speed_mbps < 1000 else '' }}">{{ d.eth_speed_mbps }} Mbps</dd>{% endif %}
+      {% if d.gps_valid is not none %}<dt>GPS</dt><dd>{{ 'locked' if d.gps_valid else 'not locked' }}{% if d.gps_sats %}, {{ d.gps_sats }} satellites{% endif %}</dd>{% endif %}
+      {% if d.country %}<dt>Country</dt><dd>{{ d.country }}</dd>{% endif %}
+      <dt>Read from</dt><dd class="mono">{{ data.address }}:9201{% if integ.poller %} by {{ integ.poller.name }}{% endif %}</dd>
+    </dl></div>
+  <div class="p c6"><div class="ph"><h2>Obstructions and alerts</h2></div>
+    <dl class="kv">
+      <dt>Sky obstructed</dt><dd>{{ '%.2f%%'|format(d.obstructed_pct) if d.obstructed_pct is not none else '–' }}{% if d.currently_obstructed %} · <span class="wa">blocked now</span>{% endif %}</dd>
+      {% if d.obstruction_duration_s %}<dt>Typical blockage</dt><dd>{{ d.obstruction_duration_s }} s, about every {{ (d.obstruction_interval_s or 0)|duration }}</dd>{% endif %}
+      {% if h.obstructed_s is not none %}<dt>Last 15 minutes</dt><dd>{{ h.obstructed_s }} s obstructed</dd>{% endif %}
+      {% if h.down_peak_bps %}<dt>Peak, 15 minutes</dt><dd>{{ h.down_peak_bps|bps }} down, {{ h.up_peak_bps|bps }} up</dd>{% endif %}
+    </dl>
+    {% if d.alerts %}<h3 style="margin:14px 0 6px;font-size:14px">Dish alerts</h3><ul style="margin:0;padding-left:18px">{% for a in warn %}<li class="wa">{{ a.label }}</li>{% endfor %}{% for a in info_alerts %}<li class="dim">{{ a.label }}</li>{% endfor %}</ul>
+    {% else %}<p class="help" style="margin:12px 0 0">No dish alerts. Starlink's app shows where obstructions are; move the dish if the obstructed figure stays above a percent or two.</p>{% endif %}</div>
+  {% if r %}<div class="p c12"><div class="ph"><h2>Starlink router</h2></div>
+    <dl class="kv">
+      {% if r.hardware %}<dt>Hardware</dt><dd>{{ r.hardware }}{% if r.sku %} ({{ r.sku }}){% endif %}</dd>{% endif %}
+      {% if r.software %}<dt>Firmware</dt><dd class="mono" style="overflow-wrap:anywhere">{{ r.software }}</dd>{% endif %}
+      {% if r.uptime_s is not none %}<dt>Uptime</dt><dd>{{ r.uptime_s|duration }}</dd>{% endif %}
+      <dt>Wi-Fi clients</dt><dd>{{ r.clients }}</dd>
+      {% if r.wan_ip %}<dt>WAN address</dt><dd class="mono">{{ r.wan_ip }}</dd>{% endif %}
+      {% if r.latency_ms is not none %}<dt>Router's ping</dt><dd>{{ r.latency_ms }} ms, {{ r.drop_pct }}% drops</dd>{% endif %}
+    </dl></div>
+  {% elif data.router_configured %}<div class="p c12"><p class="help" style="margin:0">The Starlink router address is set but the router didn't answer. It is only reachable from the router's own Wi-Fi or LAN, not in bypass mode.</p></div>{% endif %}
+</div>

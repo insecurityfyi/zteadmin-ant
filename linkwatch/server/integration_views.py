@@ -59,6 +59,18 @@ def integration_overview(request: Request, iid: int, tab: str = "overview"):
                    zs_control=bool(cfg.get("allow_control")), zs_actions=ZSAI_ACTIONS)
         if ctx["tab"] != "overview":
             ctx["devices"] = []
+    elif integ.kind == "starlink":
+        from ..integrations.starlink import ACTIONS as SL_ACTIONS
+        from .starlink import control_problem
+        me = getattr(request.state, "user", None)
+        cfg = st(request).vault.open(integ.config_enc)
+        state = st(request)
+        info = {"poller_id": integ.poller_id, "poller_name": integ.poller.name if integ.poller else None,
+                "features": list(integ.poller.features or []) if integ.poller else [],
+                "connected": bool(integ.poller_id and integ.poller_id in state.hub.conns)}
+        ctx.update(sl_admin=bool(me and me.role == "admin"), sl_control=bool(cfg.get("allow_control")),
+                   sl_router=bool(str(cfg.get("router_host") or "").strip()), sl_actions=SL_ACTIONS,
+                   sl_offline=control_problem(info))
     elif getattr(ctx["cls"], "sse", False):
         cls = ctx["cls"]
         products = data.get("products") or {}

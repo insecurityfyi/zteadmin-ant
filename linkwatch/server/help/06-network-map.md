@@ -1,7 +1,7 @@
 ---
 title: Network map
 summary: The live topology from LLDP, CDP and integrations, ISP clouds, Wi-Fi clients, and the Layer 3 and Layer 2 views.
-keywords: map, topology, lldp, cdp, neighbours, links, isp, wan, cloud, internet, layer 3, subnets, layer 2, vlan, clients, access points, drag, manual link, noc
+keywords: starlink, dish, map, topology, lldp, cdp, neighbours, links, isp, wan, cloud, internet, layer 3, subnets, layer 2, vlan, clients, access points, drag, manual link, noc
 ---
 # Network map
 
@@ -44,6 +44,14 @@ The ISP for each WAN is found automatically, in this order:
 
 To override it, type a name in **ISP on the map** for that WAN in the table under the map. WANs with the same name
 share a circle. To add a WAN that isn't listed, open its port and turn on **Internet uplink**.
+
+## Starlink on the map
+
+With the [Starlink integration](integrations.md#starlink) added, the Starlink ISP box shows the dish's live latency
+and ping drops under its name, turns red during an outage and amber when the dish raises an alert. Hover for the
+obstruction figure and any dish alerts; click it to open the dish's page. The box is matched by the
+**ISP name on the map and speed tests** set on the integration (`Starlink Satellite` by default), so name the
+Starlink WAN the same way here.
 
 ## Links drawn by hand
 

@@ -30,6 +30,9 @@ DEFAULT_RULES = [
     ("wifi_low_rssi", "Wi-Fi weak signal", "A wireless client's signal is below the threshold (dBm) for the poll count. -67 dBm or better is good", "warn", -75, 3),
     ("wifi_retries", "Wi-Fi high retries", "A wireless client retries more than the threshold (%) of its frames for the poll count. Above 10-15% hurts", "warn", 15, 3),
     ("wifi_congestion", "Wi-Fi channel congested", "A radio's channel utilization is above the threshold (%) for the poll count. Above 50-60% is congested", "warn", 60, 3),
+    ("starlink_obstruction", "Starlink obstructed", "The Starlink dish reports more of its view of the sky obstructed than the threshold (%) for the poll count", "warn", 2, 3),
+    ("starlink_drops", "Starlink dropping packets", "Starlink ping drops over the last 15 minutes are above the threshold (%) for the poll count", "warn", 5, 2),
+    ("starlink_latency", "Starlink latency high", "Starlink's average latency over the last 15 minutes is above the threshold (ms) for the poll count", "warn", 100, 3),
     ("path_change", "Path changed networks", "A path probe's route now crosses different networks (ASNs). Clears once it holds for the poll count", "info", None, 3),
 ]
 

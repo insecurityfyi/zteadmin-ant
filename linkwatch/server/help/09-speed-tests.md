@@ -233,6 +233,16 @@ Under **Provider labels** on the Speed tests page:
 - **Look up again** looks up every address again and reapplies your labels. Saving labels also relabels every stored
   result.
 
+## Starlink dish status
+
+With the [Starlink integration](integrations.md#starlink) added, the Starlink ISP's card on this page gets a
+**Dish now** line under its results: online or the outage cause, latency, ping drops and obstruction right now, and any
+dish alert. The **Speed tests by ISP** dashboard widget shows the same line. It is matched by the integration's
+**ISP name on the map and speed tests**, so use the same name as the lane's ISP (`Starlink Satellite`). A slow speed
+test next to a high obstruction figure or ping drops usually means the dish's view of the sky, not the network.
+
+The dish's own figures don't use your data cap. Reading them is a few kilobytes a minute on the local link.
+
 ## Data caps for Starlink and other metered links
 
 A test downloads and uploads as fast as the link allows for the test length. As a rough guide, a 10-second test uses

@@ -424,6 +424,8 @@ def build_map(s: Session, site: str = "", external: bool = False, show_all: bool
             isps[l["target"]]["up"] |= l.get("up") is not False
     for n in isps.values():
         n["status"] = "up" if n.pop("up") else "down"
+    if isps:
+        _add_starlink(s, isps)
     out_links = [l for l in out_links if (l["source"] in node_ids or l["source"] in ghosts or l["source"] in isps)
                  and (l["target"] in node_ids or l["target"] in ghosts or l["target"] in isps)]
     extra_nodes = [g for k, g in ghosts.items() if any(k in (l["source"], l["target"]) for l in out_links)]
@@ -432,6 +434,21 @@ def build_map(s: Session, site: str = "", external: bool = False, show_all: bool
     if clients:
         _add_clients(result, integs, idx, devs, node_ids)
     return result
+
+
+def _add_starlink(s: Session, isps: dict[str, dict]) -> None:
+    """The ISP box a Starlink integration feeds shows the dish's state, latency and drops, and opens its page."""
+    from . import starlink
+    named = [n for n in isps.values() if n.get("named")]
+    found = starlink.for_isps(s, [n["name"] for n in named])
+    for n in named:
+        info = found.get(n["name"])
+        if not info:
+            continue
+        n["starlink"] = {"line": info["line"], "status": info["status"], "tip": starlink.tooltip(info)}
+        n["href"] = info["href"]
+        if info["status"] == "down":
+            n["status"] = "down"
 
 
 def _add_clients(result: dict, integs, idx: "_Index", devs: dict[int, Device], node_ids: set) -> None:

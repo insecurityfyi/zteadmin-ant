@@ -7,8 +7,9 @@ API work. It needs:
   makes to the internet.
 * UDP 161 (SNMP) and ICMP to the devices it polls, and HTTPS to the on-prem
   APIs (PAN-OS, FortiGate, UniFi, Proxmox, Synology) you assign to it. For Proxmox that is port 8006,
-  which also carries VM actions and consoles; for Synology, DSM's HTTPS port (5001). Setup: [unifi.md](unifi.md),
-  [proxmox.md](proxmox.md), [synology.md](synology.md).
+  which also carries VM actions and consoles; for Synology, DSM's HTTPS port (5001); for a Starlink dish,
+  HTTP port 9201 on 192.168.100.1, which usually needs a static route. Setup: [unifi.md](unifi.md),
+  [proxmox.md](proxmox.md), [synology.md](synology.md), [starlink.md](starlink.md).
 * **Nothing inbound.** No port forwards, no VPN.
 
 One poller comfortably handles about 150 devices at a 5-minute interval. Add a

@@ -511,6 +511,17 @@ def _synology_series(d: dict[str, Any]) -> list[Point]:
     return out
 
 
+def _starlink_series(d: dict[str, Any]) -> list[Point]:
+    """Latency, drops and obstruction (with the 15-minute history figures when the dish sent them), and throughput."""
+    dish, hist = d.get("dish") or {}, d.get("history") or {}
+    lat = hist.get("latency_ms") if hist.get("latency_ms") is not None else dish.get("latency_ms")
+    drop = hist.get("drop_pct") if hist.get("drop_pct") is not None else dish.get("drop_pct")
+    out: list[Point] = [("link", _num(lat), _num(drop), _num(dish.get("obstructed_pct"))),
+                        ("throughput", _num(dish.get("down_bps")), _num(dish.get("up_bps")), None),
+                        ("online", 1.0 if dish.get("online") else 0.0, _num(hist.get("outage_s")), None)]
+    return out
+
+
 def _unifi_series(data: dict[str, Any]) -> list[Point]:
     out: list[Point] = []
     summ = data.get("summary") or {}
@@ -537,7 +548,8 @@ def _unifi_series(data: dict[str, Any]) -> list[Point]:
 
 
 SERIES = {"zscaler": _zscaler_series, "meraki": _meraki_series, "panos": _panos_series, "fortigate": _fortigate_series,
-          "sonicwall": _sonicwall_series, "pfsense": _router_series, "vyos": _router_series, "proxmox": _proxmox_series, "synology": _synology_series, "unifi": _unifi_series}
+          "sonicwall": _sonicwall_series, "pfsense": _router_series, "vyos": _router_series, "proxmox": _proxmox_series, "synology": _synology_series,
+          "starlink": _starlink_series, "unifi": _unifi_series}
 
 
 def ingest_integration_data(s: Session, integ: Integration, data: dict[str, Any], ts: datetime,
@@ -557,6 +569,10 @@ def ingest_integration_data(s: Session, integ: Integration, data: dict[str, Any]
         except Exception:
             log.exception("Wireless figures for %s failed", integ.name)
     integ.data = {**data, "ts": ts.isoformat() + "Z"}
+    if integ.kind == "starlink" and data.get("type") == "starlink" and alerter is not None:
+        from . import starlink
+        dish = s.scalar(select(Device).where(Device.integration_id == integ.id, Device.external_id.like("dish:%")).limit(1))
+        starlink.evaluate(alerter, integ, data, dish)
     for key, a, b, c in points:
         s.add(IntegrationMetric(integration_id=integ.id, key=key[:160], ts=ts, a=a, b=b, c=c))
 
