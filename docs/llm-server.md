@@ -1,6 +1,6 @@
-# Self-hosted LLM server (Ubuntu 24.04, no GPU)
+# Self-hosted LLM server (Ubuntu 26.04 LTS, no GPU)
 
-`deploy/llm/setup-ubuntu-llm.sh` turns a freshly imaged Ubuntu 24.04 VPS into a private chat server:
+`deploy/llm/setup-ubuntu-llm.sh` turns a freshly imaged Ubuntu 26.04 LTS VPS (24.04 works too) into a private chat server:
 **Ollama** runs the models, **Open WebUI** is the chat page, and **nginx** puts TLS in front. It uses the
 same security baseline as VisCon1 (`deploy/harden-el10.sh`).
 
@@ -26,7 +26,7 @@ second and a 7 to 8B model at roughly half that. More RAM and more cores help mo
 
 ## Run it
 
-1. **Reimage** the VPS in Bluehost with **Ubuntu 24.04** and add your SSH public key in the panel (or set a
+1. **Reimage** the VPS in Bluehost with **Ubuntu 26.04 LTS** and add your SSH public key in the panel (or set a
    root password and use `ssh-copy-id` afterwards).
 2. **DNS:** point `llm.perrego.net` (or the name you want) at the server's IP. In Cloudflare use
    *DNS only* (grey cloud) so Let's Encrypt can reach it.

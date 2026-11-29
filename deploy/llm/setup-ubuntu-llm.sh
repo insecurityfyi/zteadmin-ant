@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Turn a fresh Ubuntu 24.04 VPS (no GPU) into a private LLM server: Ollama + Open WebUI behind nginx/TLS,
+# Turn a fresh Ubuntu 26.04 (or 24.04) VPS (no GPU) into a private LLM server: Ollama + Open WebUI behind nginx/TLS,
 # with the same security baseline as the VisCon1 servers. Run as root on the freshly imaged server:
 #
 #   apt-get update && apt-get -y install git
@@ -40,7 +40,10 @@ ACCESS_FILE=/etc/nginx/snippets/llm-access.conf
 [[ $EUID -eq 0 ]] || { echo "Run as root." >&2; exit 1; }
 . /etc/os-release
 [[ "$ID" == "ubuntu" ]] || { echo "This script is for Ubuntu (found $PRETTY_NAME)." >&2; exit 1; }
-[[ "$VERSION_ID" == "24.04" ]] || echo "    Note: written for Ubuntu 24.04, found $VERSION_ID. Continuing."
+case "$VERSION_ID" in
+  26.04|24.04) ;;
+  *) echo "    Note: written for Ubuntu 26.04 and 24.04 LTS, found $VERSION_ID. Continuing." ;;
+esac
 
 # --open: only unlock the web UI (after the admin account exists), then stop.
 if [[ "$OPEN" == "1" ]]; then
