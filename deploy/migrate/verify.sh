@@ -82,8 +82,11 @@ sec "HTTPS"
 for name in "$DOMAIN" "$OLD_DOMAIN"; do
   hdrs="$(curl -sS -D - -o /dev/null --max-time 10 --resolve "$name:443:127.0.0.1" "https://$name/healthz" 2>&1)"
   if grep -qE '^HTTP/[0-9.]+ 200' <<<"$hdrs"; then ok "https://$name/healthz answers here with a valid certificate"; else bad "https://$name/healthz here: $(head -1 <<<"$hdrs")"; fi
-  end="$(echo | openssl s_client -connect 127.0.0.1:443 -servername "$name" 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)"
-  if [[ -n "$end" ]]; then
+  pem="$(echo | openssl s_client -connect 127.0.0.1:443 -servername "$name" 2>/dev/null | openssl x509 2>/dev/null)"
+  end="$(openssl x509 -noout -enddate <<<"$pem" 2>/dev/null | cut -d= -f2)"
+  if [[ -n "$end" ]] && ! openssl x509 -noout -checkhost "$name" <<<"$pem" 2>/dev/null | grep -q 'does match'; then
+    bad "$name: this server has no certificate for it yet (restore.sh copies the old one)"
+  elif [[ -n "$end" ]]; then
     days=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))
     (( days > 20 )) && ok "$name certificate: $days days left" || warn "$name certificate: $days days left (renews only while its DNS points here)"
   fi
@@ -101,7 +104,8 @@ for name in "$DOMAIN" "$OLD_DOMAIN"; do
   elif [[ " $myips " == *" $r "* ]]; then ok "$name -> $r (this server)"
   else warn "$name -> $r (this server is $myips; Cloudflare proxied names show Cloudflare's addresses, which is fine)"; fi
 done
-getent ahostsv6 "$OLD_DOMAIN" | grep -q ':' && warn "$OLD_DOMAIN has an IPv6 (AAAA) record: move or delete it too"
+# getent also lists IPv4 addresses in ::ffff:a.b.c.d form; only a real AAAA record counts
+getent ahostsv6 "$OLD_DOMAIN" | awk '{print $1}' | grep -v '^::ffff:' | grep -q ':' && warn "$OLD_DOMAIN has an IPv6 (AAAA) record: move or delete it too"
 
 sec "Pollers and feeds (database)"
 rows="$(psql_q "select name, coalesce(to_char(last_seen,'YYYY-MM-DD HH24:MI'),'never'), coalesce(last_ip,''),
