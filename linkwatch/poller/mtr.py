@@ -13,6 +13,8 @@ import shutil
 import time
 from typing import Any
 
+from . import pmtu
+
 log = logging.getLogger("linkwatch.poller")
 
 PROTOCOLS = ("icmp", "udp", "tcp")
@@ -75,6 +77,23 @@ async def trace(probe: dict[str, Any]) -> dict[str, Any]:
     except ValueError as exc:
         item["error"] = str(exc)
         return item
+    mtu_task = asyncio.create_task(_mtu(str(probe.get("target") or "")))
+    try:
+        await _run(item, cmd, count)
+    finally:
+        item["mtu"] = await mtu_task
+    return item
+
+
+async def _mtu(target: str) -> dict[str, Any] | None:
+    try:
+        return await pmtu.check(target)
+    except Exception as exc:      # never lose the trace over the MTU check
+        log.debug("Path MTU check for %s failed: %s", target, exc)
+        return {"error": str(exc)[:200]}
+
+
+async def _run(item: dict[str, Any], cmd: list[str], count: int) -> dict[str, Any]:
     try:
         proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     except OSError as exc:     # EPERM executing mtr-packet with file capabilities outside the bounding set

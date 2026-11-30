@@ -500,6 +500,8 @@ class PathResult(Base):
     path_hash: Mapped[str | None] = mapped_column(String(16))
     asns: Mapped[list | None] = mapped_column(JSON)            # AS path, consecutive duplicates removed
     changed: Mapped[str | None] = mapped_column(String(8))     # route | asn, compared with the previous run
+    pmtu: Mapped[int | None] = mapped_column(Integer)          # path MTU to the target, measured by the poller
+    mtu: Mapped[dict | None] = mapped_column(JSON)             # {pmtu, if_mtu, at, confirmed, silent_drop, route: {dev, mtu, type}}
 
 
 class SpeedTest(Base):
