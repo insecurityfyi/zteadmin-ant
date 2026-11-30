@@ -138,6 +138,30 @@ def clean_hops(raw) -> list[dict[str, Any]]:
     return hops
 
 
+def clean_mtu(raw) -> dict[str, Any] | None:
+    """The poller's path MTU check, with only the fields and ranges we expect."""
+    if not isinstance(raw, dict):
+        return None
+
+    def size(v) -> int | None:
+        n = _num(v, 0, 65535)
+        return int(n) if n is not None and n >= 68 else None
+
+    def addr(v) -> str | None:
+        try:
+            return str(ipaddress.ip_address(str(v or "")[:45]))
+        except ValueError:
+            return None
+    out: dict[str, Any] = {"pmtu": size(raw.get("pmtu")), "if_mtu": size(raw.get("if_mtu")), "at": addr(raw.get("at")),
+                           "confirmed": bool(raw.get("confirmed")), "silent_drop": bool(raw.get("silent_drop")),
+                           "ip": addr(raw.get("ip")), "error": str(raw["error"])[:200] if raw.get("error") else None}
+    r = raw.get("route")
+    if isinstance(r, dict) and r.get("dev"):
+        out["route"] = {"dev": re.sub(r"[^\w.@:-]", "", str(r["dev"]))[:32], "mtu": size(r.get("mtu")),
+                        "type": re.sub(r"[^\w-]", "", str(r.get("type") or ""))[:16] or None}
+    return out
+
+
 def path_hash(hops: list[dict]) -> str:
     seq = [h["ip"] or "*" for h in hops]
     while seq and seq[-1] == "*":
@@ -170,6 +194,8 @@ def ingest_probe(s: Session, alerter: Alerter, poller_id: int, item: dict[str, A
     hops = clean_hops(item.get("hops"))
     r = PathResult(probe_id=probe.id, poller_id=poller_id, ts=from_epoch(item.get("ts")), ok=bool(item.get("ok")) and bool(hops),
                    error=str(item["error"])[:500] if item.get("error") else None, hops=hops, hop_count=len(hops))
+    r.mtu = clean_mtu(item.get("mtu"))
+    r.pmtu = (r.mtu or {}).get("pmtu") if (r.mtu or {}).get("confirmed") else None
     if hops:
         last = hops[-1]
         r.reached = bool(last["ip"]) and last["loss"] < 100
@@ -257,8 +283,9 @@ def prune(s: Session) -> None:
 PALETTE = [212, 160, 32, 280, 350, 190, 100, 250]
 
 
-def diagram(hops: list[dict], cache: dict[str, AsnInfo], source: str, target: str) -> dict[str, Any]:
-    """Layout for the hop-by-hop SVG: nodes left to right, with a band behind each run of hops in the same network."""
+def diagram(hops: list[dict], cache: dict[str, AsnInfo], source: str, target: str, findings: list[dict] | None = None) -> dict[str, Any]:
+    """Layout for the hop-by-hop SVG: nodes left to right, with a band behind each run of hops in the same network,
+    and a tube along the links where an overlay (tunnel) was found."""
     step, pad = 150, 80
     final_loss = hops[-1]["loss"] if hops else 0
     nodes = [{"x": pad, "kind": "source", "label": source, "sub": "Poller", "health": "ok"}]
@@ -297,4 +324,12 @@ def diagram(hops: list[dict], cache: dict[str, AsnInfo], source: str, target: st
                           "title": k if k.startswith("AS") else net.get("name", k),
                           "name": net.get("name", "") if k.startswith("AS") else "", "holder": net.get("holder")})
         i = j + 1
-    return {"nodes": nodes, "bands": bands, "width": pad * 2 + len(hops) * step, "target": target}
+    xs = {0: pad, **{h["n"]: pad + (i + 1) * step for i, h in enumerate(hops)}}
+    tubes = []
+    for f in findings or []:
+        x1, x2 = xs.get(f.get("from_n")), xs.get(f.get("to_n"))
+        if x1 is None or x2 is None or x2 <= x1 or f.get("informational"):
+            continue
+        tubes.append({"x1": x1, "x2": x2, "kind": f["kind"], "confidence": f["confidence"],
+                      "label": f["tag"] + ("" if f["confidence"] == "confirmed" else "?" if not f["tag"].endswith("?") else "")})
+    return {"nodes": nodes, "bands": bands, "tubes": tubes, "width": pad * 2 + len(hops) * step, "target": target}

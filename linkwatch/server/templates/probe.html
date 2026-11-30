@@ -6,16 +6,19 @@
 <div class="head"><div><div class="crumb"><a href="/probes">Path probes</a></div><h1>{{ probe.name }}</h1>
   <p><span class="mono">{{ probe.target }}</span> · {{ protocols[probe.protocol] }}{% if probe.port %} port {{ probe.port }}{% endif %} · {{ probe.count }} packets per hop · {{ intervals.get(probe.interval_s, probe.interval_s ~ ' s')|lower }}{% if not probe.enabled %} · <b>paused</b>{% endif %}</p></div>
   {% if admin %}<div class="actions"><form class="inline" method="post" action="/probes/{{ probe.id }}/run"><button class="btn" type="submit">Run now</button></form><a class="btn" href="/probes/{{ probe.id }}/edit">Edit</a></div>{% endif %}</div>
+{% if old_mtu and not missing %}<div class="flash">{{ old_mtu|join(', ') }} {{ 'runs' if old_mtu|length == 1 else 'run' }} an older poller image that doesn't measure the path MTU, the best clue for spotting IPsec and GRE tunnels. On the poller host run <code>{{ update_cmd }}</code> to update.</div>{% endif %}
 {% if missing %}<div class="flash warn">{{ missing|join(', ') }} {{ 'is' if missing|length == 1 else 'are' }} running an older poller image without mtr. On the poller host run <code>{{ update_cmd }}</code> (no token needed: it keeps the poller's key).</div>{% endif %}
 {% for a in alerts %}<div class="flash warn"><b>{{ a.title }}</b>{% if a.detail %}: {{ a.detail }}{% endif %} <span class="dim">since {{ a.opened_at|ago }}</span></div>{% endfor %}
 {% if (probe.poller_ids or [])|length > 1 %}<nav class="tabs" aria-label="Pollers" style="margin-bottom:14px">{% for pid in probe.poller_ids %}<a href="/probes/{{ probe.id }}?poller={{ pid }}" {% if pid == chosen %}aria-current="page"{% endif %}><span class="dot d-{{ {'up':'up','warn':'warn','down':'down','error':'down'}.get(statuses[pid], 'off') }}"></span> From {{ pollers[pid].name if pid in pollers else 'removed poller' }}</a>{% endfor %}</nav>{% endif %}
 
-<div class="kpis" style="margin-bottom:16px">
+{% set m = ov.mtu if ov else {} %}
+<div class="kpis k6" style="margin-bottom:16px">
   <div class="kpi"><span>Status</span><b><span class="pill {{ {'up':'up','warn':'warn','down':'down','error':'down'}.get(status, 'unknown') }}" style="font-size:15px">{{ {'up':'OK','warn':'Degraded','down':'Unreachable','error':'Error','unknown':'Waiting'}[status] }}</span></b><em>{{ 'last run ' ~ (shown.ts|ago) if shown else 'no result yet' }}</em></div>
   <div class="kpi"><span>Loss at target</span><b class="{{ 'bad' if r and (r.loss_pct or 0) > 0 }}">{{ '%.0f%%'|format(r.loss_pct) if r and r.loss_pct is not none else '–' }}</b><em>{{ r.hops[-1].sent if r and r.hops else 0 }} sent</em></div>
   <div class="kpi"><span>Latency</span><b>{{ '%.1f'|format(r.avg_ms) if r and r.avg_ms is not none else '–' }}<small> ms</small></b><em>{% if r and r.best_ms is not none %}best {{ '%.1f'|format(r.best_ms) }}, worst {{ '%.1f'|format(r.worst_ms) }}{% endif %}</em></div>
   <div class="kpi"><span>Jitter</span><b>{{ '%.1f'|format(r.jitter_ms) if r and r.jitter_ms is not none else '–' }}<small> ms</small></b><em>average change between packets</em></div>
   <div class="kpi"><span>Hops</span><b>{{ r.hop_count if r else '–' }}</b><em>{{ nets|selectattr('asn')|list|length }} public networks</em></div>
+  <div class="kpi"><span>Path MTU</span><b class="{{ 'wa' if m.guess and m.guess.kind not in ('pppoe', 'mpls') }}">{{ m.pmtu if m.pmtu and m.confirmed else (('≤ ' ~ m.pmtu) if m.pmtu else '–') }}{% if m.pmtu %}<small> bytes</small>{% endif %}</b><em>{% if m.guess %}{{ m.guess.tag }}{% if not m.guess.exact %}?{% endif %} · {{ m.guess.overhead }} bytes of headers{% elif m.pmtu and m.confirmed %}full size, no encapsulation{% elif m.pmtu %}not confirmed{% elif m.error %}not measured{% else %}not measured yet{% endif %}</em></div>
 </div>
 {% if shown and not shown.ok %}<div class="flash warn">The last run from this poller failed: {{ shown.error }}</div>{% endif %}
 
@@ -28,6 +31,11 @@
       <text x="{{ b.x + 10 }}" y="43" class="bn"><title>{{ b.holder or b.name }}</title>{{ b.name|truncate((b.w / 7)|int, true, '…') }}</text>
       {% else %}<rect x="{{ b.x }}" y="8" width="{{ b.w }}" height="234" rx="12" style="fill:var(--soft);stroke:var(--line)"/>
       <text x="{{ b.x + 10 }}" y="27" class="bt" style="fill:var(--mute)">{{ b.title }}</text>{% endif %}
+    {% endfor %}
+    {% for t in dia.tubes %}
+      <g class="tube tb-{{ t.confidence }}"><title>{{ kinds.get(t.kind, t.kind) }} ({{ t.confidence }})</title>
+      <rect x="{{ t.x1 - 26 }}" y="{{ 98 - loop.index0 * 4 }}" width="{{ t.x2 - t.x1 + 52 }}" height="{{ 44 + loop.index0 * 8 }}" rx="22" class="tbr"/>
+      <text x="{{ (t.x1 + t.x2) / 2 }}" y="{{ 90 - loop.index0 * 4 }}" text-anchor="middle" class="tbl">{{ t.label }}</text></g>
     {% endfor %}
     {% for n in dia.nodes %}{% if not loop.first %}{% set p = dia.nodes[loop.index0 - 1] %}
       <line x1="{{ p.x + 20 }}" y1="120" x2="{{ n.x - 20 }}" y2="120" class="lk {{ 'lk-none' if n.health == 'none' }}"/>
@@ -53,10 +61,25 @@
       </g>
     {% endfor %}
   </svg></div>
-  <div class="plegend"><span><i class="lg h-ok"></i>No loss</span><span><i class="lg h-limited"></i>Loss at this hop only (router rate-limits replies)</span><span><i class="lg h-bad"></i>Loss that carries on to the target</span><span><i class="lg h-none"></i>No reply</span><span class="dim">+ms on a link is the latency added by that hop</span></div>
+  <div class="plegend"><span><i class="lg h-ok"></i>No loss</span><span><i class="lg h-limited"></i>Loss at this hop only (router rate-limits replies)</span><span><i class="lg h-bad"></i>Loss that carries on to the target</span><span><i class="lg h-none"></i>No reply</span>{% if dia.tubes %}<span><i class="lg lg-tube"></i>Tunnel / overlay (dashed when inferred)</span>{% endif %}<span class="dim">+ms on a link is the latency added by that hop</span></div>
 {% elif shown and not shown.ok %}<p class="dim">No successful run yet.</p>
 {% else %}<p class="dim">Waiting for the first result. It arrives within a minute of a poller getting this probe.</p>{% endif %}
 </div>
+
+{% if ov %}
+<div class="p"><div class="ph"><h2>Overlays and tunnels</h2><span class="sub">IPsec, GRE, WireGuard, TLS VPNs and SSE tunnels on this path</span></div>
+{% if ov.findings %}<div class="scroll"><table><thead><tr><th>Segment</th><th>Overlay</th><th>Confidence</th><th>Why</th></tr></thead><tbody>
+{% for f in ov.findings %}<tr>
+  <td style="white-space:nowrap">{% if f.from_n is none %}<span class="dim">somewhere on the path</span>{% else %}{{ 'Poller' if f.from_n == 0 else 'Hop ' ~ f.from_n }}{% if f.to_n is not none %} → hop {{ f.to_n }}{% endif %}{% endif %}</td>
+  <td><b>{{ f.tag }}</b>{% if f.label != f.tag %}<div class="dim">{{ f.label }}</div>{% endif %}</td>
+  <td><span class="pill {{ {'confirmed':'up','likely':'warn','possible':'unknown'}[f.confidence] }}">{{ f.confidence|capitalize }}</span>{% if f.informational %}<div class="dim">not a tunnel</div>{% endif %}</td>
+  <td>{% for e in f.evidence %}<div>{{ e }}</div>{% endfor %}</td>
+</tr>{% endfor %}</tbody></table></div>
+{% if ov.summary %}<p class="dim" style="margin:10px 0 0">{{ ov.summary }}</p>{% endif %}
+{% else %}<p style="margin:0">{{ ov.summary }}</p>{% endif %}
+<p class="dim" style="margin:10px 0 0;font-size:12.5px">A traceroute can't see inside a tunnel, so these come from clues: hops on tunnel interfaces of devices VisCon1 polls, the path MTU, SSE provider edges, and hidden-hop patterns. <a href="/help/path-probes#overlays-and-tunnels">How this works</a></p>
+</div>
+{% endif %}
 
 {% if table %}
 <div class="p"><div class="ph"><h2>Hops</h2></div><div class="scroll"><table><thead><tr><th class="n">#</th><th>Address</th><th>Network</th><th>Provider</th><th class="n">Loss</th><th class="n">Sent</th><th class="n">Last</th><th class="n">Avg</th><th class="n">Best</th><th class="n">Worst</th><th class="n">StDev</th><th class="n">Jitter</th></tr></thead><tbody>

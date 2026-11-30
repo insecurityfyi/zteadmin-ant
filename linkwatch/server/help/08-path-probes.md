@@ -1,7 +1,7 @@
 ---
 title: Path probes
 summary: MTR-style hop-by-hop traces from your pollers to any target, with loss, latency, providers and route changes.
-keywords: path, probe, mtr, traceroute, trace, hop, latency, loss, jitter, asn, provider, route change, network change, icmp, tcp, udp
+keywords: path, probe, mtr, traceroute, trace, hop, latency, loss, jitter, asn, provider, route change, network change, icmp, tcp, udp, overlay, tunnel, ipsec, gre, wireguard, tls, vpn, mtu, pmtu, zscaler, sse
 ---
 # Path probes
 
@@ -45,6 +45,32 @@ The first result arrives within a minute. **Run now** on the probe page runs it 
   numbers, such as a new transit provider; it is also written to the event log. **View path** shows that run.
 
 With more than one poller, each has its own tab.
+
+## Overlays and tunnels
+
+The **Overlays and tunnels** panel shows where the path's traffic is inside a tunnel: IPsec, GRE, WireGuard, a TLS
+VPN (OpenVPN, SSL VPN, Client Connector's Z-Tunnel), or a tunnel to an SSE service such as Zscaler. Each one is also
+drawn as an outlined tube along the links in the hop diagram, solid when confirmed and dashed when inferred.
+
+A traceroute can't see inside a tunnel. The whole tunnel looks like one hop, and the ISP hops underneath it are
+hidden, so overlays are found from the clues they leave:
+
+| Clue | Confidence | What it means |
+| --- | --- | --- |
+| A hop answers from the subnet of a tunnel interface on a device VisCon1 polls (pfSense `ipsec1`/`gre0`/`wg0`/`ovpnc1`, VyOS `vti0`/`tun0`/`wg0`, Cisco `Tunnel1`...) or from a ZIA GRE tunnel's internal range | Confirmed | The trace crossed that tunnel. |
+| The poller host routes the target out of a tunnel interface (needs host networking, the default) | Confirmed | The tunnel starts on the poller itself. |
+| The path MTU is cut by an amount that matches a known encapsulation | Likely | GRE takes 24 bytes (1476), IPsec about 52 to 73 (around 1430), WireGuard 60 or 80 (1420), and 1400 is the size Zscaler and most vendors recommend for GRE and IPsec tunnels. The router that reported the smaller MTU marks where the tunnel starts. |
+| The path goes from a private hop straight into an SSE provider (Zscaler, Netskope, Cato, iboss, Forcepoint, Prisma Access, Cloudflare) with no ISP hops in between | Likely | The ISP part is hidden in a tunnel from the firewall, or in the SSE client's tunnel. |
+| Two private hops many milliseconds apart before any public hop | Possible | A site-to-site tunnel or a private WAN such as MPLS. |
+
+PPPoE (MTU 1492) is shown for information only: it's the internet line itself, not a tunnel over it.
+
+The path MTU is measured by the poller on each run, the way `tracepath` does it: UDP packets with Don't Fragment
+set, reading the routers' *fragmentation needed* replies. It shows on the **Path MTU** card. Some tunnels don't
+leave this clue: a firewall that clears the Don't Fragment bit or fragments packets itself, or one that blocks the
+ICMP replies, still passes full-size packets as far as the poller can tell. If the target doesn't answer UDP and no
+router reports a smaller MTU, the MTU is marked *not confirmed*. Pollers on images older than this feature need an
+update before they measure it.
 
 ## Alerts
 

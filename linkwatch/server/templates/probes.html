@@ -18,7 +18,7 @@
     <td class="n">{{ '%.1f ms'|format(r.avg_ms) if r and r.avg_ms is not none else '–' }}</td>
     <td class="n">{{ '%.1f ms'|format(r.jitter_ms) if r and r.jitter_ms is not none else '–' }}</td>
     <td class="n">{{ r.hop_count if r and r.ok else '–' }}</td>
-    <td>{% for n in x.nets %}<span class="asn" title="{{ n.holder or n.name }}">{{ n.key if n.asn else n.name }}{% if n.asn %} <em>{{ n.name }}</em>{% endif %}</span>{% if not loop.last %}<span class="dim"> › </span>{% endif %}{% else %}<span class="dim">{{ r.error[:80] if r and r.error else '–' }}</span>{% endfor %}</td>
+    <td>{% for n in x.nets %}<span class="asn" title="{{ n.holder or n.name }}">{{ n.key if n.asn else n.name }}{% if n.asn %} <em>{{ n.name }}</em>{% endif %}</span>{% if not loop.last %}<span class="dim"> › </span>{% endif %}{% else %}<span class="dim">{{ r.error[:80] if r and r.error else '–' }}</span>{% endfor %}{% for o in x.overlays %} <span class="ovtag ov-{{ o.confidence }}" title="{{ o.label }} ({{ o.confidence }}): {{ o.evidence[0] }}">{{ o.tag }}{{ '?' if o.confidence != 'confirmed' and not o.tag.endswith('?') }}</span>{% endfor %}</td>
     <td>{{ r.ts|ago if r else 'not yet' }}</td>
     {% else %}<td colspan="7" class="dim">No pollers assigned.</td>{% endif %}
   </tr>{% endfor %}

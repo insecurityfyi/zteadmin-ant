@@ -220,7 +220,7 @@ class Poller:
     def features(self) -> list[str]:
         feats = ["custom_oids"]
         if mtr.available():
-            feats.append("mtr")
+            feats += ["mtr", "pmtu"]
         if speedtest.available():
             feats += ["speedtest", "st_ifaces"]
         if tunnel.enabled():

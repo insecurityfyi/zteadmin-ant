@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 
-from . import events, paths
+from . import events, overlays, paths
 from .alerts import Alerter
 from .models import Alert, PathProbe, PathResult, Poller, utcnow
 from .web import _who, back, flash, render, st
@@ -47,6 +47,7 @@ def status(r: PathResult | None, probe: PathProbe, s=None) -> str:
 def probe_list(request: Request):
     with st(request).db.session() as s:
         pollers = {p.id: p for p in _pollers(s)}
+        tunnels = overlays.tunnel_index(s)
         rows = []
         for p in s.scalars(select(PathProbe).order_by(PathProbe.name)):
             latest = _latest(s, p.id)
@@ -59,7 +60,12 @@ def probe_list(request: Request):
                     n = paths.network_of(h["ip"], cache)
                     if h["ip"] and n["key"] not in (None, "?") and (not nets or nets[-1]["key"] != n["key"]):
                         nets.append(n)
-                per.append({"poller": pollers.get(pid), "poller_id": pid, "r": r, "status": status(r, p), "nets": nets})
+                tags = []
+                if r is not None and r.hops:
+                    found = overlays.detect(r.hops, cache, r.mtu, tunnels)["findings"]
+                    tags = [f for f in found if not f.get("informational")]
+                per.append({"poller": pollers.get(pid), "poller_id": pid, "r": r, "status": status(r, p), "nets": nets,
+                            "overlays": tags})
             rows.append({"p": p, "per": per})
         open_refs = {a.ref for a in s.scalars(select(Alert).where(Alert.rule_key.like("path_%"), Alert.state.in_(("open", "ack"))))}
         for row in rows:
@@ -239,11 +245,14 @@ def probe_detail(request: Request, probe_id: int, poller: int = 0, result: int =
         hops = (last_ok.hops if last_ok else None) or []
         cache = paths.lookup(s, [h["ip"] for h in hops if h["ip"]], budget=4)
         src = all_pollers.get(chosen)
-        dia = paths.diagram(hops, cache, src.name if src else "Poller", probe.target) if hops else None
+        ov = overlays.detect(hops, cache, last_ok.mtu if last_ok else None, overlays.tunnel_index(s)) if hops else None
+        dia = paths.diagram(hops, cache, src.name if src else "Poller", probe.target, ov["findings"]) if hops else None
         table = [dict(h, net=paths.network_of(h["ip"], cache)) for h in hops]
         changes = s.scalars(select(PathResult).where(PathResult.probe_id == probe.id, PathResult.poller_id == chosen,
                                                      PathResult.changed.is_not(None)).order_by(PathResult.ts.desc()).limit(25)).all()
         alerts = s.scalars(select(Alert).where(Alert.ref == paths.ref(probe.id, chosen), Alert.state.in_(("open", "ack")))).all()
+        old_mtu = [all_pollers[p].name for p in probe.poller_ids or []
+                   if p in all_pollers and "mtr" in (all_pollers[p].features or []) and "pmtu" not in (all_pollers[p].features or [])]
         missing = [all_pollers[p].name for p in probe.poller_ids or []
                    if p in all_pollers and all_pollers[p].last_seen and "mtr" not in (all_pollers[p].features or [])]
         nets = []
@@ -251,12 +260,12 @@ def probe_detail(request: Request, probe_id: int, poller: int = 0, result: int =
             if h["ip"] and h["net"]["key"] not in (None, "?") and (not nets or nets[-1]["key"] != h["net"]["key"]):
                 nets.append(h["net"])
         ctx = {"probe": probe, "pollers": all_pollers, "chosen": chosen, "latest": latest, "shown": shown, "last_ok": last_ok,
-               "dia": dia, "table": table, "changes": changes, "alerts": alerts, "missing": missing, "nets": nets,
+               "dia": dia, "ov": ov, "old_mtu": old_mtu, "kinds": overlays.KINDS, "table": table, "changes": changes, "alerts": alerts, "missing": missing, "nets": nets,
                "status": status(shown, probe), "protocols": paths.PROTOCOLS, "intervals": paths.INTERVALS,
                "is_latest": shown is not None and latest.get(chosen) is not None and shown.id == latest[chosen].id,
                "statuses": {pid: status(latest.get(pid), probe) for pid in probe.poller_ids or []},
                "update_cmd": None}
-        if missing:
+        if missing or old_mtu:
             from .gateway import update_command
             ctx["update_cmd"] = update_command()
         s.expunge_all()
