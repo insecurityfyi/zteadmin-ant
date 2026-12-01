@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_unifi_macros.html" import ranges, bw_chart, signal, where %}
+{% from "_mac.html" import mac %}
 {% block title %}{{ c.name if c else mac }}{% endblock %}
 {% block content %}
 <div class="head"><div><div class="crumb"><a href="/unifi?i={{ integ.id }}">Wi-Fi &amp; clients</a> / Clients</div>
@@ -9,7 +10,7 @@
 <div class="grid">
   {% if c %}
   <div class="p c4"><h2 style="margin-bottom:12px">Now</h2><dl class="kv">
-    <dt>MAC</dt><dd class="mono">{{ c.mac }}</dd>
+    <dt>MAC</dt><dd>{{ mac(c.mac, show_vendor=False) }}</dd>
     {% if c.hostname and c.hostname != c.name %}<dt>Hostname</dt><dd>{{ c.hostname }}</dd>{% endif %}
     {% if c.vendor %}<dt>Vendor</dt><dd>{{ c.vendor }}</dd>{% endif %}
     {% if c.network %}<dt>Network</dt><dd>{{ c.network }}{% if c.vlan %} (VLAN {{ c.vlan }}){% endif %}</dd>{% endif %}

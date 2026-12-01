@@ -165,6 +165,8 @@ def create_app(config: Config | None = None) -> FastAPI:
     gateway.PUBLIC_URL = config.public_url.rstrip("/")
     from .helpdocs import context_slug
     templates.env.globals.update(help_for=context_slug)
+    from .fingerprint import fingerprint as macinfo
+    templates.env.globals.update(macinfo=macinfo)
     templates.env.globals.update(version=__version__, build=BUILD, asset_version=asset_version(), public_url=config.public_url, update_command=gateway.update_command)
     state = AppState(config, db, vault, notifier, hub, templates)
     hub.app_state = state

@@ -238,7 +238,8 @@
         const col = RING[n.status] || NOC.off;
         let r, labelY = 40;
         if (n.client) {
-          r = el("circle", { r: 11, fill: NOC.panel, stroke: NOC.mute, "stroke-width": 1.5 }, g);
+          // a randomised (private) MAC gets a dashed amber ring: the same device may reappear under another address
+          r = el("circle", { r: 11, fill: NOC.panel, stroke: n.private ? NOC.warn : NOC.mute, "stroke-width": 1.5, "stroke-dasharray": n.private ? "3 2" : "" }, g);
           glyph(g, GLYPH[n.wired ? "WiredClient" : "WifiClient"], "#b9c8d6", 0.62);
           labelY = 22;
         } else if (n.isp) {
@@ -283,7 +284,7 @@
           const c = el("text", { "text-anchor": "middle", y: labelY + 14, "font-size": 10.5, fill: slc || NOC.mute, "font-family": css("--body") }, g);
           c.textContent = subText.length > 30 ? subText.slice(0, 29) + "…" : subText;
         }
-        const t = el("title", {}, g); t.textContent = n.client ? `${n.name}\n${n.wired ? "Wired" : "Wi-Fi"} client${n.ip ? " · " + n.ip : ""}${n.platform ? "\n" + n.platform : ""}` : n.isp ? `${n.name}\nInternet provider${n.named ? "" : " (name it under the map)"}${n.starlink ? "\nStarlink dish: " + n.starlink.tip + "\nClick for the dish page" : ""}` : `${n.name}\n${n.ap ? "Access point" : (n.type || "")}${n.ip ? " · " + n.ip : ""}${n.site ? " · " + n.site : ""}\n${n.status}${n.ap && n.clients != null ? " · " + n.clients + " clients" : ""}` +
+        const t = el("title", {}, g); t.textContent = n.client ? `${n.name}\n${n.wired ? "Wired" : "Wi-Fi"} client${n.ip ? " · " + n.ip : ""}${n.platform ? "\n" + n.platform : ""}${n.kind_hint ? " · " + n.kind_hint : ""}${n.mac ? "\n" + n.mac : ""}${n.private ? "\nRandomised (private) MAC: may reappear under another address" : ""}` : n.isp ? `${n.name}\nInternet provider${n.named ? "" : " (name it under the map)"}${n.starlink ? "\nStarlink dish: " + n.starlink.tip + "\nClick for the dish page" : ""}` : `${n.name}\n${n.ap ? "Access point" : (n.type || "")}${n.ip ? " · " + n.ip : ""}${n.site ? " · " + n.site : ""}\n${n.status}${n.ap && n.clients != null ? " · " + n.clients + " clients" : ""}` +
           (n.merged && n.merged.length ? "\nSeen as: " + n.merged.map(m => m.name + " (" + m.source + ")").join(", ") : "");
         if (String(n.id) === svg.dataset.focus) r.setAttribute("stroke-width", 5);
         return { n, g };

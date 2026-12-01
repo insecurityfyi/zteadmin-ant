@@ -17,6 +17,8 @@ import ipaddress
 import logging
 from typing import Any
 
+from ..common.mac import from_snmp, is_multicast, norm_mac
+
 log = logging.getLogger("linkwatch.snmp")
 
 ENT = "1.3.6.1.2.1.47.1.1.1.1"
@@ -339,6 +341,66 @@ async def vlans(s) -> list[dict[str, Any]]:
             for v in sorted(found.values(), key=lambda v: v["id"])][:MAX_VLANS]
 
 
+# ------------------------------------------------------------------ ARP and forwarding tables (MAC fingerprinting)
+ARP = "1.3.6.1.2.1.4.22.1"               # ipNetToMediaTable, index = ifIndex.a.b.c.d: .2 MAC .4 type (2 = invalid)
+QB_FDB = "1.3.6.1.2.1.17.7.1.2.2.1"      # dot1qTpFdbTable, index = FID.m1..m6: .2 bridge port .3 status
+BR_FDB = "1.3.6.1.2.1.17.4.3.1"          # dot1dTpFdbTable, index = m1..m6: .2 bridge port .3 status
+FDB_SKIP = {4}                           # status 4 = self: the switch's own MACs
+MAX_ARP = 2048
+MAX_FDB = 2000
+
+
+def _mac_from_index(parts: list[str]) -> str:
+    try:
+        return norm_mac(bytes(int(x) for x in parts).hex()) if len(parts) == 6 else ""
+    except ValueError:
+        return ""
+
+
+async def arp_table(s) -> list[dict[str, Any]]:
+    """The box's ARP cache: which MAC answers for which IPv4 address, and on which interface."""
+    rows = await _cols(s, ARP, {"mac": 2, "type": 4})
+    out = []
+    for idx, r in rows.items():
+        parts = idx.split(".")
+        if len(parts) != 5 or _int(r.get("type")) == 2:
+            continue
+        mac = from_snmp(r.get("mac"))
+        try:
+            ip = str(ipaddress.IPv4Address(".".join(parts[1:])))
+        except ValueError:
+            continue
+        if mac and not is_multicast(mac):
+            out.append({"ip": ip, "mac": mac, "ifindex": _int(parts[0])})
+        if len(out) >= MAX_ARP:
+            break
+    return out
+
+
+async def fdb_table(s) -> list[dict[str, Any]]:
+    """MACs the switch has learned and the port each one is on (Q-BRIDGE-MIB, else BRIDGE-MIB).
+
+    Cisco IOS keeps one BRIDGE-MIB per VLAN behind community@vlan indexing, which isn't walked here; those switches
+    still report their LLDP/CDP neighbours."""
+    out: list[dict[str, Any]] = []
+    rows = await _cols(s, QB_FDB, {"port": 2, "status": 3})
+    keyed = [(idx.split(".")[1:], _int(idx.split(".")[0]), r) for idx, r in rows.items()]
+    if not rows:
+        rows = await _cols(s, BR_FDB, {"port": 2, "status": 3})
+        keyed = [(idx.split("."), None, r) for idx, r in rows.items()]
+    if not rows:
+        return out
+    bport = {k: _int(v) for k, v in (await _walk(s, BRIDGE_PORT)).items()}
+    for parts, fid, r in keyed:
+        mac, port = _mac_from_index(parts), _int(r.get("port"))
+        if not mac or is_multicast(mac) or not port or _int(r.get("status")) in FDB_SKIP:
+            continue
+        out.append({"mac": mac, "ifindex": bport.get(str(port)) or port, "vlan": fid})
+        if len(out) >= MAX_FDB:
+            break
+    return out
+
+
 # ------------------------------------------------------------------ system counters and disk I/O
 async def _get(s, oids: list[str]) -> dict[str, Any]:
     try:
@@ -437,8 +499,8 @@ async def custom_oids(s, defs: list[dict[str, Any]], sys_object_id: str = "") ->
 
 
 async def collect_extra(s, result: dict[str, Any], oids: list[dict[str, Any]] | None = None) -> None:
-    """Add sensors, inventory, storage, system and disk I/O counters, custom OIDs, neighbours, IP addresses and VLANs
-    to a poll result."""
+    """Add sensors, inventory, storage, system and disk I/O counters, custom OIDs, neighbours, IP addresses, VLANs
+    and the ARP and forwarding tables to a poll result."""
     oid = str((result.get("system") or {}).get("sys_object_id") or "")
     ents = await entities(s)
     result["inventory"] = inventory_from(ents)
@@ -451,3 +513,5 @@ async def collect_extra(s, result: dict[str, Any], oids: list[dict[str, Any]] | 
     result["neighbors"] = await neighbours(s, result.get("ports") or [])
     result["ip_addrs"] = await ip_addresses(s)
     result["vlans"] = await vlans(s)
+    result["arp"] = await arp_table(s)
+    result["fdb"] = await fdb_table(s)

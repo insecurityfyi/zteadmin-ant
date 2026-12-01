@@ -110,6 +110,8 @@ td a.row{color:inherit;text-decoration:none;font-weight:600}
 .sev.info{background:color-mix(in srgb,var(--info) 15%,transparent);color:var(--info)}
 .sev.ok{background:color-mix(in srgb,var(--up) 15%,transparent);color:var(--up)}
 .tag{display:inline-block;font:500 11px var(--mono);padding:1px 6px;border-radius:4px;background:var(--soft);border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+.tag.priv{color:var(--warn);border-color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent)}
+.mac-priv{color:var(--warn);text-decoration:underline dotted;text-underline-offset:3px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--mute)}
 .legend i{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .fig{width:100%;min-height:60px}

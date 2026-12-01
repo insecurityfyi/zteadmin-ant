@@ -6,6 +6,7 @@ import time
 from typing import Any, Awaitable, Callable
 
 from ..common.discovery import SYS_DESCR, SYS_NAME, SYS_OBJECT_ID
+from ..common.mac import norm_mac
 from .ping import ping
 from .snmp import SnmpEngine, SnmpError, SnmpSession
 
@@ -28,7 +29,7 @@ async def probe_snmp(ip: str, profiles: list[dict], engine: SnmpEngine) -> dict[
 
 async def scan(hosts: list[str], profiles: list[dict], engine: SnmpEngine | None = None, concurrency: int = 64,
                progress: Callable[[int, int], Awaitable[None]] | None = None,
-               pinger=ping, prober=probe_snmp) -> list[dict[str, Any]]:
+               pinger=ping, prober=probe_snmp, arp_reader=None) -> list[dict[str, Any]]:
     """Returns one entry per host that answered ping or SNMP, in address order."""
     engine = engine or SnmpEngine()
     sem = asyncio.Semaphore(concurrency)
@@ -49,7 +50,31 @@ async def scan(hosts: list[str], profiles: list[dict], engine: SnmpEngine | None
                 await progress(done, len(hosts))
 
     await asyncio.gather(*(one(ip) for ip in hosts))
+    arp = (arp_reader or neighbour_macs)()
+    for ip, r in found.items():
+        if arp.get(ip):
+            r["mac"] = arp[ip]
     return [found[ip] for ip in hosts if ip in found]
+
+
+def neighbour_macs(path: str = "/proc/net/arp") -> dict[str, str]:
+    """The poller's own ARP cache, read right after the sweep: hosts on the poller's own subnets have just answered
+    a ping, so their MACs are in it (the server uses them to name the vendor). Empty when not on Linux, or when the
+    poller runs in a bridged container and only sees the bridge."""
+    out: dict[str, str] = {}
+    try:
+        with open(path, encoding="ascii", errors="ignore") as f:
+            next(f, None)                                    # header
+            for line in f:
+                cols = line.split()
+                # IP address, HW type, Flags, HW address, Mask, Device; flags 0x0 = incomplete
+                if len(cols) >= 4 and cols[2] != "0x0":
+                    mac = norm_mac(cols[3])
+                    if mac:
+                        out[cols[0]] = mac
+    except OSError:
+        pass
+    return out
 
 
 async def _none() -> None:
