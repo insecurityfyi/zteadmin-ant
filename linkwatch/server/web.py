@@ -1171,7 +1171,10 @@ def settings(request: Request):
         isp_ranges, isp_lookup = isp.ranges_text(isp.ranges(s)), isp.lookup_enabled(s)
         geo = geoip.file_status(s, st(request).config)
         geo_rules = georules.text(georules.load(s))
+        from .assistant import Settings as AssistantSettings
+        ai = AssistantSettings.load(s, st(request).vault)
     return render(request, "settings.html", {
+        "ai": ai, "ai_key": mask(ai.api_key), "ai_models": request.session.get("assistant_models") or [],
         "isp_ranges": isp_ranges, "isp_lookup": isp_lookup, "geo": geo, "geo_rules": geo_rules,
         "profiles": profiles, "usage": usage, "transports": transports, "keys": keys, "interval": interval,
         "base_name": base_name, "next_name": next_name,
