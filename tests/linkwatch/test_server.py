@@ -402,3 +402,22 @@ def test_signed_in_cross_site_write_is_refused(logged_in):
     r = logged_in.post("/admin/nss/tokens", data={"name": "x"}, headers={"origin": "https://evil.example"},
                        follow_redirects=False)
     assert r.status_code == 403
+
+
+def test_acknowledge_all_alerts(logged_in, app):
+    from linkwatch.server.models import Alert
+    with app.state.lw.db.session() as s:
+        for i in range(3):
+            s.add(Alert(rule_key="device_down", ref=f"device:{i}", severity="crit", title=f"Down {i}"))
+    page = logged_in.get("/alerts").text
+    assert "Acknowledge all (3)" in page
+    ids = re.findall(r'name="id" value="(\d+)"', page)
+    assert len(ids) == 3
+    with app.state.lw.db.session() as s:      # opens after the page loaded, so it is not part of "all"
+        s.add(Alert(rule_key="device_down", ref="device:9", severity="crit", title="Late"))
+    r = logged_in.post("/alerts/ack-all", data={"id": ids})
+    assert r.status_code == 200 and "Acknowledged 3 alerts" in r.text
+    with app.state.lw.db.session() as s:
+        states = {a.title: a.state for a in s.scalars(select(Alert))}
+    assert states == {"Down 0": "ack", "Down 1": "ack", "Down 2": "ack", "Late": "open"}
+    assert "Acknowledge all (1)" in logged_in.get("/alerts").text

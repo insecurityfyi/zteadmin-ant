@@ -9,7 +9,11 @@
       <a class="fbtn" href="?state=open" aria-pressed="{{ 'true' if state == 'open' else 'false' }}">Open ({{ counts.open }})</a>
       <a class="fbtn" href="?state=ack" aria-pressed="{{ 'true' if state == 'ack' else 'false' }}">Acknowledged ({{ counts.ack }})</a>
       <a class="fbtn" href="?state=resolved" aria-pressed="{{ 'true' if state == 'resolved' else 'false' }}">Resolved, 7 days ({{ counts.resolved }})</a>
-    </div></div>
+    </div>
+    {% if state == 'open' and alerts %}<form class="inline" method="post" action="/alerts/ack-all" style="margin-left:auto"
+      onsubmit="return confirm('Acknowledge all {{ alerts|length }} open alert{{ 's' if alerts|length != 1 }}? They stay listed under Acknowledged until the condition clears.')">
+      {% for a in alerts %}<input type="hidden" name="id" value="{{ a.id }}">{% endfor %}
+      <button class="btn sm" type="submit">Acknowledge all ({{ alerts|length }})</button></form>{% endif %}</div>
   {% if alerts %}
   <div class="scroll"><table><thead><tr><th>Severity</th><th>Alert</th><th>Detail</th><th>Opened</th>{% if state == 'resolved' %}<th>Resolved</th>{% endif %}<th></th></tr></thead><tbody>
   {% for a in alerts %}
