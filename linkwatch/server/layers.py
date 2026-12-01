@@ -5,7 +5,7 @@ Where the facts come from:
 * SNMP polls: ``ipAddrTable`` (each interface address and mask) and Q-BRIDGE-MIB, or Cisco's VTP and
   VLAN-membership MIBs (the VLANs on a switch, their names, and which ports carry each one). The poller
   sends them as ``ip_addrs`` and ``vlans``; ingest keeps them in ``Device.extra``.
-* Firewall and router integrations (pfSense, VyOS, PAN-OS, FortiGate, SonicWall): their interface table,
+* Firewall and router integrations (pfSense, VyOS, PAN-OS, FortiGate, SonicWall, Cisco FTD): their interface table,
   with addresses, masks and VLAN tags.
 * UniFi: each client's network name and VLAN, the switch or access point it hangs off, and the VLAN of
   each SSID.
@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session, selectinload
 from .models import Device, Integration
 from .topology import GUESTS, INFRA, _Index, _node, group_duplicates
 
-ROUTED_KINDS = ("pfsense", "vyos", "panos", "fortigate", "sonicwall")
+ROUTED_KINDS = ("pfsense", "vyos", "panos", "fortigate", "sonicwall", "ftd")
 MAX_CLIENT_NODES = 300       # beyond this, clients are counted on their bubble instead of drawn
 _VLAN_IN_NAME = re.compile(r"(?:^vlan[-_ ]?(?:interface)?\s*|^vl|[.:]v?|^br-?vlan)(\d{1,4})$", re.IGNORECASE)
 
@@ -49,8 +49,10 @@ def _vid(v: Any) -> int | None:
     return n if 1 <= n <= 4094 else None
 
 
-def _iface(ip: Any, prefix: Any = None, mask: Any = None) -> ipaddress.IPv4Interface | ipaddress.IPv6Interface | None:
-    """An interface address from "10.0.0.1/24", or an address plus a prefix length or a dotted mask."""
+def _iface(ip: Any, prefix: Any = None, mask: Any = None, link_local: bool = False) -> ipaddress.IPv4Interface | ipaddress.IPv6Interface | None:
+    """An interface address from "10.0.0.1/24", or an address plus a prefix length or a dotted mask.
+
+    ``link_local`` keeps 169.254.x.x, which IPsec VTIs often use for their inside addresses."""
     t = str(ip or "").strip()
     if not t or t.lower() in ("n/a", "none", "-", "dhcp"):
         return None
@@ -66,7 +68,7 @@ def _iface(ip: Any, prefix: Any = None, mask: Any = None) -> ipaddress.IPv4Inter
     except (TypeError, ValueError):
         return None
     a = i.ip
-    if a.is_loopback or a.is_link_local or a.is_unspecified or i.network.prefixlen in (0, i.max_prefixlen):
+    if a.is_loopback or (a.is_link_local and not link_local) or a.is_unspecified or i.network.prefixlen in (0, i.max_prefixlen):
         return None
     return i
 
@@ -91,14 +93,17 @@ def _rows(d: Device, integ_by_id: dict[int, Integration]) -> list[dict]:
         for r in (integ.data or {}).get("interfaces") or []:
             if not isinstance(r, dict):
                 continue
+            if r.get("owner") and r["owner"] != d.external_id:      # one integration, many firewalls (Cisco FMC)
+                continue
             hw = r.get("device") or r.get("name")
             vlan = _vid(r.get("vlan")) or _vid(r.get("tag")) or vlan_from_name(hw) or vlan_from_name(r.get("name"))
             label = r.get("alias") or r.get("description") or r.get("comment") or (r.get("name") if r.get("device") else r.get("zone"))
             addrs = r.get("addresses") if isinstance(r.get("addresses"), list) else [r.get("ip")]
             for a in addrs:
-                i = _iface(a, r.get("subnet"), r.get("mask"))
+                i = _iface(a, r.get("subnet"), r.get("mask"), link_local=bool(r.get("tunnel")))
                 if i is not None:
-                    out.append({"ifname": str(hw or ""), "iface": i, "vlan": vlan, "label": str(label) if label else None})
+                    out.append({"ifname": str(hw or ""), "iface": i, "vlan": vlan, "label": str(label) if label else None,
+                                "tunnel": r.get("tunnel") if isinstance(r.get("tunnel"), str) else None})
     seen, uniq = set(), []
     for r in out:
         k = str(r["iface"])

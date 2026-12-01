@@ -1,7 +1,7 @@
 ---
 title: Integrations
 summary: Connect vendor platforms over their APIs: Zscaler, Endpoint AI, SSE clouds, Cloudflare, Meraki, firewalls, UniFi, Proxmox, Synology and Starlink.
-keywords: integration, api, zscaler, oneapi, zia, zpa, zdx, client connector, zero trust branch, ai, ai guard, endpoint ai, squarex, netskope, cato, prisma access, cloudflare, gateway, access, dex, meraki, pan-os, palo alto, fortigate, fortinet, sonicwall, pfsense, vyos, unifi, proxmox, synology, starlink, dish, satellite, obstruction, stow, reboot dish, 192.168.100.1, sync, control actions
+keywords: integration, api, zscaler, oneapi, zia, zpa, zdx, client connector, zero trust branch, ai, ai guard, endpoint ai, squarex, netskope, cato, prisma access, cloudflare, gateway, access, dex, meraki, pan-os, palo alto, fortigate, fortinet, cisco, ftd, firepower, secure firewall, fdm, fmc, cdfmc, sonicwall, pfsense, vyos, unifi, proxmox, synology, starlink, dish, satellite, obstruction, stow, reboot dish, 192.168.100.1, sync, control actions
 ---
 # Integrations
 
@@ -42,6 +42,7 @@ failing integration opens the built-in **Integration failing** alert.
 | **Cloudflare Zero Trust** | The shared tabs plus Gateway (DNS, HTTP and network traffic, top blocked domains), Access (apps, logins, service token expiry), DEX & posture, Zones (SSL, traffic, WAF events) and Audit log |
 | **Cisco Meraki** | Networks, uplinks with loss and latency, clients and licensing |
 | **Palo Alto PAN-OS**, **Fortinet FortiGate** | Sessions, throughput, tunnels, VPN users, interfaces and licences |
+| **Cisco Secure Firewall (FTD)** | Through FDM, FMC or cdFMC: every managed firewall with health, interfaces, site-to-site tunnels (each one alerts when it goes down), remote access users, HA, default routes and ARP. See [Cisco FTD](integrations.md#cisco-secure-firewall-ftd) |
 | **SonicWall** | SSL VPN users, licences and security services, interfaces, HA |
 | **pfSense** | Gateways with delay and loss, firewall states, DHCP leases, IPsec, OpenVPN, WireGuard, services, CARP |
 | **VyOS** | Interfaces, default gateways, IPsec, WireGuard, OpenVPN, DHCP leases |
@@ -144,3 +145,19 @@ clearing snow; Starlink internet stops until you unstow it.
 **What it can't do.** The dish's API doesn't need a login, but changing Wi-Fi names, passwords or other router
 settings does need the Starlink app's signed login, so VisCon1 doesn't offer them. If the dish can't be reached at
 all (unplugged, or the route is missing), the integration shows as failing and the *Integration failing* alert opens.
+
+### Cisco Secure Firewall (FTD)
+
+Pick **Managed by** to match how the firewall is run: **FDM** (its own web page; one firewall), **FMC** (an on-prem
+management center; every FTD it manages becomes a device) or **cdFMC** (the cloud management center in Security Cloud
+Control, signed in with an API token). Use a read-only user. Only these FTDs and FMC domain narrow what an FMC
+integration reads.
+
+- Each site-to-site tunnel is its own *VPN tunnel* object, so a tunnel going down raises the usual device-down alert.
+- A firewall turns amber when its HA peer isn't healthy, when the interface of a default route is down, or when FMC
+  health is yellow or red.
+- With FDM you also get interface traffic, CPU, memory and connections. FMC can't read those from a firewall, so add
+  the FTDs over SNMP too; each stays one device.
+- Interface MACs and the ARP table feed MAC fingerprinting, interface addresses feed the subnet and VLAN maps, and VTI
+  tunnel interfaces let path probes show a *confirmed IPsec* overlay.
+

@@ -497,6 +497,21 @@ def _sonicwall_series(d: dict[str, Any]) -> list[Point]:
     return out
 
 
+def _ftd_series(d: dict[str, Any]) -> list[Point]:
+    """Cisco FTD: tunnels, remote access users, and per firewall CPU, memory and connections (FDM) when reported."""
+    out: list[Point] = []
+    if d.get("tunnels") is not None:
+        t = d["tunnels"]
+        out.append(("tunnels", sum(1 for x in t if x.get("up")), len(t), None))
+    if "vpn_users" in d:
+        out.append(("vpn:users", len(d["vpn_users"]), None, None))
+    for dev in d.get("devices") or []:
+        if dev.get("name") and any(dev.get(k) is not None for k in ("cpu", "mem", "conns")):
+            dev["series"] = f"dev:{dev['name']}"
+            out.append((dev["series"], _num(dev.get("cpu")), _num(dev.get("mem")), _num(dev.get("conns"))))
+    return out
+
+
 def _router_series(d: dict[str, Any]) -> list[Point]:
     """pfSense and VyOS: firewall states, tunnels, VPN users, DHCP leases and per-gateway latency and loss."""
     out: list[Point] = []
@@ -574,7 +589,7 @@ def _unifi_series(data: dict[str, Any]) -> list[Point]:
     return out
 
 
-SERIES = {"zscaler": _zscaler_series, "meraki": _meraki_series, "panos": _panos_series, "fortigate": _fortigate_series,
+SERIES = {"zscaler": _zscaler_series, "meraki": _meraki_series, "panos": _panos_series, "fortigate": _fortigate_series, "ftd": _ftd_series,
           "sonicwall": _sonicwall_series, "pfsense": _router_series, "vyos": _router_series, "proxmox": _proxmox_series, "synology": _synology_series,
           "starlink": _starlink_series, "unifi": _unifi_series}
 

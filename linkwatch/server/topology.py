@@ -642,15 +642,20 @@ def _wan_links(s: Session, devs: dict[int, Device], rep: dict[int, int], idx: _I
                     api.setdefault(g, []).append({"name": str(u.get("interface") or "WAN").upper(),
                                                   "up": str(u.get("status") or "").lower() in ("active", "ready"),
                                                   "isp": u.get("provider"), "ip": u.get("public_ip") or u.get("ip")})
-        elif integ.kind in ("pfsense", "vyos"):
+        elif integ.kind in ("pfsense", "vyos", "ftd"):
             heads = [d for d in own if d.type in ("Router", "Firewall")] or own
             if not heads or rep.get(heads[0].id) is None:
                 continue
-            g = rep[heads[0].id]
-            ifaces = [i for i in data.get("interfaces") or [] if isinstance(i, dict)]
+            by_ext = {d.external_id: d for d in heads}
             for gw in data.get("gateways") or []:
                 if not isinstance(gw, dict) or gw.get("inactive"):
                     continue
+                # one Cisco FMC integration covers many firewalls: each gateway and interface names its owner
+                head = by_ext.get(gw["owner"]) if gw.get("owner") else heads[0]
+                if head is None or rep.get(head.id) is None:
+                    continue
+                g = rep[head.id]
+                ifaces = [i for i in data.get("interfaces") or [] if isinstance(i, dict) and i.get("owner", gw.get("owner")) == gw.get("owner")]
                 iface = next((i for i in ifaces if gw.get("name") and gw["name"] in (i.get("gateway"), i.get("name"), i.get("id"))), None)
                 pname = (iface or {}).get("device") or (iface or {}).get("name") or gw.get("name")
                 p = ports.get(g, {}).get(norm_port(pname))

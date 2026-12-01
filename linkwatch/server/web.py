@@ -980,6 +980,9 @@ def _read_integration_form(cls, form, existing: dict | None) -> dict[str, Any]:
     for f in cls.fields:
         if f.kind == "bool":
             out[f.name] = form.get(f.name) == "on"
+        elif f.kind == "select":
+            v = (form.get(f.name) or "").strip()
+            out[f.name] = v if v in {c[0] for c in f.choices} else f.default
         elif f.kind == "password":
             v = (form.get(f.name) or "").strip()
             out[f.name] = v or (existing or {}).get(f.name, "")

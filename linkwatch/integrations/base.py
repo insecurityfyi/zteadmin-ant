@@ -41,10 +41,11 @@ class Record(TypedDict, total=False):
 class Field:
     name: str
     label: str
-    kind: str = "text"        # text | password | bool | number
+    kind: str = "text"        # text | password | bool | number | select
     required: bool = True
     help: str = ""
     default: Any = ""
+    choices: tuple[tuple[str, str], ...] = ()     # (value, label) pairs for kind="select"
 
 
 def verify_field() -> Field:
