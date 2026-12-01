@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from ..common.mac import is_multicast, is_shared, norm_mac
 from . import events
 from .alerts import Alerter
 from .models import (Device, DeviceMetric, Integration, IntegrationMetric, Neighbor, Poller, Port, PortMetric, ProcessedBatch, Sensor,
@@ -112,6 +113,7 @@ def ingest_device(s: Session, alerter: Alerter, poller_id: int, item: dict[str, 
         l2l3 = {k: item[k] for k in ("vlans", "ip_addrs") if isinstance(item.get(k), list)}
         if l2l3:
             dev.extra = {**(dev.extra or {}), **l2l3}
+        _store_macs(dev, item)
 
     if (has_snmp and snmp_ok) or (not has_snmp and ping_ok):
         dev.fail_count = 0
@@ -203,10 +205,12 @@ def resolve_device(s: Session, ip: str | None, name: str | None, mac: str | None
         for did, host, sysn in s.execute(select(Device.id, Device.hostname, Device.sys_name).where(Device.id != (not_id or 0))):
             if short in (_short(host), _short(sysn)):
                 return did
-    if mac:
-        for did, extra in s.execute(select(Device.id, Device.extra).where(Device.id != (not_id or 0))):
-            if str((extra or {}).get("mac") or "").lower() == mac.lower():
-                return did
+    m = norm_mac(mac)
+    if m and not is_shared(m):
+        from .topology import device_macs
+        for d in s.scalars(select(Device).where(Device.id != (not_id or 0), Device.extra.is_not(None))):
+            if m in device_macs(d):
+                return d.id
     return None
 
 
@@ -223,6 +227,29 @@ def update_neighbors(s: Session, dev: Device, rows: list[dict], protocols: tuple
                        remote_device_id=n.get("remote_device_id") or resolve_device(
                            s, n.get("remote_ip"), n.get("remote_name"), n.get("remote_chassis"), dev.id),
                        updated_at=utcnow()))
+
+
+MAX_DEVICE_MACS = 64
+MAX_ARP = 2048
+MAX_FDB = 2000
+
+
+def _store_macs(dev: Device, item: dict[str, Any]) -> None:
+    """The box's own interface MACs (to recognise it in other boxes' tables and in API records) and, when the poller
+    sent them, its ARP cache and forwarding table (to fingerprint the hosts behind it; see fingerprint.py)."""
+    ports = item.get("ports") or []
+    macs = sorted({m for m in (norm_mac(p.get("mac")) for p in ports if isinstance(p, dict)) if m and not is_multicast(m) and not is_shared(m)})
+    extra = dict(dev.extra or {})
+    if macs:
+        extra["macs"] = macs[:MAX_DEVICE_MACS]
+    if isinstance(item.get("arp"), list):
+        extra["arp"] = [{"ip": r["ip"], "mac": m, "ifindex": r.get("ifindex")} for r in item["arp"]
+                        if isinstance(r, dict) and r.get("ip") and (m := norm_mac(r.get("mac")))][:MAX_ARP]
+    if isinstance(item.get("fdb"), list):
+        extra["fdb"] = [{"mac": m, "ifindex": r.get("ifindex"), "vlan": r.get("vlan")} for r in item["fdb"]
+                        if isinstance(r, dict) and (m := norm_mac(r.get("mac")))][:MAX_FDB]
+    if extra != (dev.extra or {}):
+        dev.extra = extra
 
 
 def _update_ports(s: Session, dev: Device, ports: list[dict], ts_epoch: float, ts: datetime) -> None:
@@ -552,11 +579,26 @@ SERIES = {"zscaler": _zscaler_series, "meraki": _meraki_series, "panos": _panos_
           "starlink": _starlink_series, "unifi": _unifi_series}
 
 
+def _fingerprint_clients(data: dict[str, Any]) -> None:
+    """Clients and DHCP leases an integration reports get ``private`` (a randomised MAC) and, when the integration
+    didn't name one, the vendor from the MAC's OUI."""
+    from .fingerprint import PRIVATE, vendor
+    for key in ("clients", "leases"):
+        for c in data.get(key) or []:
+            if not isinstance(c, dict) or not c.get("mac"):
+                continue
+            v = vendor(c["mac"])
+            c["private"] = v == PRIVATE
+            if not c.get("vendor") and v and v != PRIVATE:
+                c["vendor"] = v
+
+
 def ingest_integration_data(s: Session, integ: Integration, data: dict[str, Any], ts: datetime,
                             alerter: Alerter | None = None) -> None:
     if not isinstance(data, dict):
         return
     wifi = integ.kind == "unifi" and data.get("type") == "unifi"
+    _fingerprint_clients(data)
     points = integration_series(data)      # also tags each item with its series key
     if wifi:
         from . import wireless
@@ -602,8 +644,8 @@ def _norm(v) -> str:
 def match_local_device(s: Session, rec: dict) -> Device | None:
     """An SNMP or ping device (not yet tied to an integration) that is the same box as an API record.
 
-    Tried in order: serial number, any of the record's IP addresses (LAN, WAN, management), then the name, which
-    must match exactly one device's sysName or hostname.
+    Tried in order: serial number, any of the record's IP addresses (LAN, WAN, management), its MAC
+    against the device's interface MACs, then the name, which must match exactly one device's sysName or hostname.
     """
     pool = select(Device).where(Device.integration_id.is_(None), Device.source.in_(("snmp", "ping")))
     extra = rec.get("extra") or {}
@@ -617,10 +659,11 @@ def match_local_device(s: Session, rec: dict) -> Device | None:
         dev = s.scalar(pool.where(Device.ip.in_(ips)).order_by(Device.id).limit(1))
         if dev is not None:
             return dev
-    mac = _norm(extra.get("mac")).replace("-", ":")
-    if mac:
+    mac = norm_mac(extra.get("mac"))
+    if mac and not is_shared(mac):
+        from .topology import device_macs
         for dev in s.scalars(pool.where(Device.extra.is_not(None))):
-            if _norm((dev.extra or {}).get("mac")).replace("-", ":") == mac:
+            if mac in device_macs(dev):      # its base MAC, or any interface MAC the SNMP poll found
                 return dev
     name = _norm(rec.get("hostname"))
     if name and name != serial:

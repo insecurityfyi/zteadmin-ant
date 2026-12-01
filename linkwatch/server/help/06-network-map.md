@@ -1,7 +1,7 @@
 ---
 title: Network map
 summary: The live topology from LLDP, CDP and integrations, ISP clouds, Wi-Fi clients, and the Layer 3 and Layer 2 views.
-keywords: starlink, dish, map, topology, lldp, cdp, neighbours, links, isp, wan, cloud, internet, layer 3, subnets, layer 2, vlan, clients, access points, drag, manual link, noc
+keywords: mac, vendor, randomised mac, starlink, dish, map, topology, lldp, cdp, neighbours, links, isp, wan, cloud, internet, layer 3, subnets, layer 2, vlan, clients, access points, drag, manual link, noc
 ---
 # Network map
 
@@ -31,8 +31,11 @@ Drag nodes to arrange them; positions are remembered. Scroll or pinch to zoom. P
 
 ## Show clients
 
-Tick **Show clients** to add Wi-Fi and wired clients from UniFi. Client links are coloured by signal: green at
--67 dBm or better, amber down to -75 dBm, red weaker.
+Tick **Show clients** to add Wi-Fi and wired clients from UniFi, and wired hosts that SNMP switches learned on
+access ports (a port with one or two MACs, none of them a monitored device). Client links are coloured by signal:
+green at -67 dBm or better, amber down to -75 dBm, red weaker. Hover a client for its vendor, a guess at its kind and
+its MAC. Clients with a randomised (private) MAC have a dashed amber ring: the same device may come back under another
+address.
 
 ## Naming the ISPs
 

@@ -1,7 +1,7 @@
 ---
 title: Devices and discovery
 summary: Add devices one at a time, in bulk or by scanning; read the device page; pause, edit and delete devices.
-keywords: device, add device, snmp, snmpv2c, snmpv3, ping, csv, import, bulk, discovery, scan, credentials, site, type, add snmp, merge, disable, delete, inventory, neighbours, lldp, cdp
+keywords: device, add device, mac, oui, vendor, fingerprint, randomised mac, private mac, arp, fdb, hosts, snmp, snmpv2c, snmpv3, ping, csv, import, bulk, discovery, scan, credentials, site, type, add snmp, merge, disable, delete, inventory, neighbours, lldp, cdp
 ---
 # Devices and discovery
 
@@ -73,6 +73,22 @@ and alerts move onto the SNMP device.
 **Saved scans** run on a schedule. Set one to *Add everything new that answers* to add new devices automatically.
 **Hosts that only answer ping** can be skipped, so printers and phones that don't speak SNMP stay out.
 
+### MAC addresses and vendors
+
+The results show each host's **MAC address and vendor** when VisCon1 can find the MAC: from the poller's own ARP
+cache (hosts on the poller's subnets, when the poller runs with host networking, the default), else from the ARP
+tables of routers and switches it polls, pfSense and VyOS DHCP leases, or UniFi's client list. The vendor comes from
+the IEEE OUI registry built into VisCon1; nothing is looked up online.
+
+A host that answers ping but not SNMP is typed from its vendor where that is clear: Brother, Lexmark or Xerox are
+printers, Hikvision, Axis or Dahua cameras, APC or Eaton UPS cards, Synology or QNAP NAS boxes, VMware or Proxmox
+virtual machines. You can still change the type before adding. A grey tag next to the vendor is that guess.
+
+A MAC marked **randomised** (amber) is a private, locally administered address. Phones, tablets and laptops pick
+one per Wi-Fi network and may change it, so the same device can show up again under another MAC. These addresses
+have no vendor. They are highlighted wherever MACs are listed: discovery results, the Hosts tab, UniFi and wireless
+client lists, and the map (a dashed amber ring).
+
 ## The device page
 
 Click a device to open its page. The top shows its status, address, poller and, for admins, **Edit**, **SSH** and
@@ -86,6 +102,7 @@ Click a device to open its page. The top shows its status, address, poller and, 
 | Health | Sensors (temperature, fans, power, voltage, state), storage, load and TCP/IP, disk I/O and custom OID values |
 | Inventory | Chassis, modules and serial numbers from ENTITY-MIB |
 | Neighbours | LLDP and CDP neighbours on each port, and the devices that see this one |
+| Hosts | Every MAC the device has learned: the port it is on (from the forwarding table, BRIDGE-MIB or Q-BRIDGE-MIB), its address (from the ARP cache), vendor and a guess at its kind, with randomised MACs highlighted. Ports with more than two MACs are probably uplinks. Cisco IOS keeps one forwarding table per VLAN, which isn't read |
 | Events | This device's event log, filterable by kind |
 | Alerts | This device's open and past alerts |
 

@@ -34,6 +34,8 @@ from pysnmp.hlapi.v3arch.asyncio import (
     usmNoPrivProtocol,
 )
 
+from ..common.mac import from_snmp
+
 SYS = {
     "sys_descr": "1.3.6.1.2.1.1.1.0",
     "sys_object_id": "1.3.6.1.2.1.1.2.0",
@@ -43,6 +45,7 @@ SYS = {
 }
 IF = {
     "descr": "1.3.6.1.2.1.2.2.1.2",
+    "mac": "1.3.6.1.2.1.2.2.1.6",          # ifPhysAddress
     "speed": "1.3.6.1.2.1.2.2.1.5",
     "admin": "1.3.6.1.2.1.2.2.1.7",
     "oper": "1.3.6.1.2.1.2.2.1.8",
@@ -215,6 +218,7 @@ async def poll_device(session: SnmpSession, oids: list[dict[str, Any]] | None = 
             "counter_bits": 64 if c("in_octets") is not None else 32,
             "in_errors": c("in_errors"), "out_errors": c("out_errors"),
             "in_discards": c("in_discards"), "out_discards": c("out_discards"),
+            "mac": from_snmp(c("mac")) or None,
         })
 
     oid = str(by["sys_object_id"] or "")

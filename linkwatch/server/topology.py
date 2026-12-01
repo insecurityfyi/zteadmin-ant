@@ -28,6 +28,7 @@ from typing import Any, Iterable
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from ..common.mac import is_identity, is_shared, norm_mac
 from .db import get_setting, set_setting
 from .models import Device, Integration, Neighbor, Port
 
@@ -69,13 +70,6 @@ def norm_ip(v: Any) -> str:
     return s if is_ip(s) else ""
 
 
-def norm_mac(v: Any) -> str:
-    h = re.sub(r"[^0-9a-f]", "", str(v or "").lower())
-    if len(h) != 12 or h in ("000000000000", "ffffffffffff"):
-        return ""
-    return ":".join(h[i:i + 2] for i in range(0, 12, 2))
-
-
 def norm_port(v: Any) -> str:
     """'GigabitEthernet1/0/1', 'Gi1/0/1' and 'gi 1/0/1' are the same port; so are 'Port 5' and 'port 5'."""
     p = re.sub(r"\s+", "", str(v or "").lower())
@@ -99,7 +93,8 @@ def device_macs(d: Device) -> set[str]:
     ex, api = _extra(d), _api(d)
     vals = [ex.get("mac"), api.get("mac"), *(ex.get("macs") or []), *(api.get("macs") or [])]
     vals += [p.get("mac") for p in (ex.get("interfaces") or []) if isinstance(p, dict)]
-    return {m for m in (norm_mac(v) for v in vals) if m}
+    # a VRRP/HSRP/CARP address belongs to every router in the group, so it can't point at one of them
+    return {m for m in (norm_mac(v) for v in vals) if m and not is_shared(m)}
 
 
 def device_ips(d: Device) -> set[str]:
@@ -155,7 +150,9 @@ def _rank(d: Device) -> tuple:
 def group_duplicates(devs: Iterable[Device]) -> dict[int, int]:
     """Map every device id to the id of the device that represents its group (itself when it has no twin).
 
-    Two rows are the same box when they share a serial number, a MAC, a management address, or a name (sysName,
+    Two rows are the same box when they share a serial number, a MAC (the base MAC an API reports, or any burned-in
+    interface MAC, so an SNMP device's ifPhysAddress meets the API's base MAC; never a VRRP/HSRP address), a
+    management address, or a name (sysName,
     host name or DNS name without the domain) and are not at two different sites. Guests (VMs, containers) are
     left alone: a VM often carries its host's name or sits on its host's address.
     """
@@ -164,7 +161,9 @@ def group_duplicates(devs: Iterable[Device]) -> dict[int, int]:
     by: dict[tuple[str, str], list[Device]] = {}
     for d in devs:
         uf.find(d.id)
-        keys = [("serial", _serial(d))] + [("mac", m) for m in {norm_mac(_extra(d).get("mac")), norm_mac(_api(d).get("mac"))}]
+        base = {norm_mac(_extra(d).get("mac")), norm_mac(_api(d).get("mac"))} - {""}
+        # the base MAC an API or discovery reported counts as is; interface MACs only when burned in
+        keys = [("serial", _serial(d))] + [("mac", m) for m in device_macs(d) if m in base or is_identity(m)]
         keys += [("ip", "" if d.type in _NO_IP_KEY else norm_ip(d.ip))] + [("name", n) for n in device_names(d)]
         for k in keys:
             if k[1]:
@@ -432,7 +431,7 @@ def build_map(s: Session, site: str = "", external: bool = False, show_all: bool
     extra_nodes += list(isps.values())
     result = {"nodes": nodes + extra_nodes, "links": out_links}
     if clients:
-        _add_clients(result, integs, idx, devs, node_ids)
+        _add_clients(result, integs, idx, devs, node_ids, rep)
     return result
 
 
@@ -451,11 +450,27 @@ def _add_starlink(s: Session, isps: dict[str, dict]) -> None:
             n["status"] = "down"
 
 
-def _add_clients(result: dict, integs, idx: "_Index", devs: dict[int, Device], node_ids: set) -> None:
-    """UniFi clients as small nodes: Wi-Fi clients on their AP (signal and band on the link), directly attached wired
-    clients on their switch port. Boxes that are monitored devices are already on the map and are skipped."""
+MAX_EDGE_MACS = 2      # an access port carries one host, or a desk phone with a PC behind it; more is an uplink
+
+
+def _client_fp(mac: str, vendor_name: Any = None) -> dict:
+    """The fingerprint fields a client node carries: its vendor (the integration's, else the OUI's), a guess at its
+    kind, and whether the MAC is randomised (the map draws those with a dashed amber ring)."""
+    from .fingerprint import PRIVATE, fingerprint
+    f = fingerprint(mac)
+    v = vendor_name or (f["vendor"] if f["vendor"] != PRIVATE else None)
+    return {"mac": mac, "platform": v or ("Private address" if f["private"] else None), "private": f["private"], "kind_hint": f["kind"]}
+
+
+def _add_clients(result: dict, integs, idx: "_Index", devs: dict[int, Device], node_ids: set,
+                 rep: dict[int, int] | None = None) -> None:
+    """Clients as small nodes. UniFi: Wi-Fi clients on their AP (signal and band on the link), directly attached wired
+    clients on their switch port. SNMP switches: hosts in the forwarding table on access ports (at most two MACs, none
+    of them a monitored box), with the address from any ARP cache. Boxes that are monitored devices are already on the
+    map and are skipped. Every client carries its MAC's vendor and whether the MAC is randomised."""
     added = 0
     capped = 0
+    shown: set[str] = set()
     for integ in integs:
         if integ.kind != "unifi" or not isinstance(integ.data, dict):
             continue
@@ -473,9 +488,10 @@ def _add_clients(result: dict, integs, idx: "_Index", devs: dict[int, Device], n
                 capped += 1
                 continue
             cid = "c:" + mac
+            shown.add(mac)
             result["nodes"].append({"id": cid, "name": c.get("name") or mac, "status": "up", "type": "Client", "client": True,
-                                    "wired": bool(c.get("wired")), "ip": c.get("ip"), "site": c.get("site"), "platform": c.get("vendor"),
-                                    "href": f"/unifi/{integ.id}/clients/{c.get('mac')}"})
+                                    "wired": bool(c.get("wired")), "ip": c.get("ip"), "site": c.get("site"),
+                                    **_client_fp(mac, c.get("vendor")), "href": f"/unifi/{integ.id}/clients/{c.get('mac')}"})
             if c.get("wired"):
                 port = f"Port {c['switch_port']}" if c.get("switch_port") is not None else None
                 result["links"].append({"source": parent, "target": cid, "a_port": port, "b_port": None, "protocol": "client",
@@ -488,6 +504,38 @@ def _add_clients(result: dict, integs, idx: "_Index", devs: dict[int, Device], n
                                         "ssid": c.get("ssid"), "retry_pct": c.get("retry_pct"), "speed_label": None,
                                         "tx_rate_mbps": c.get("tx_rate_mbps"), "ab_bps": c.get("down_bps"), "ba_bps": c.get("up_bps")})
             added += 1
+    # SNMP switches: what their forwarding tables learned on access ports
+    arp = {norm_mac(r.get("mac")): r.get("ip") for d in devs.values() for r in (_extra(d).get("arp") or []) if isinstance(r, dict)}
+    for d in devs.values():
+        fdb = _extra(d).get("fdb") or []
+        parent = (rep or {}).get(d.id, d.id)
+        if not fdb or parent not in node_ids:
+            continue
+        by_port: dict[Any, list[str]] = {}
+        for r in fdb:
+            m = norm_mac(r.get("mac")) if isinstance(r, dict) else ""
+            if m:
+                by_port.setdefault(r.get("ifindex"), []).append(m)
+        names = {p.ifindex: p.name for p in d.ports}
+        for ifx, macs in by_port.items():
+            if len(macs) > MAX_EDGE_MACS or any(idx.find(mac=m) is not None for m in macs):
+                continue                                   # an uplink, or a link to another monitored box
+            for m in macs:
+                if m in shown or idx.find(ip=arp.get(m)) is not None:
+                    continue
+                if added >= MAX_MAP_CLIENTS:
+                    capped += 1
+                    continue
+                shown.add(m)
+                cid, port = "c:" + m, names.get(ifx) or (f"ifIndex {ifx}" if ifx is not None else None)
+                fp = _client_fp(m)
+                result["nodes"].append({"id": cid, "name": arp.get(m) or m, "status": "up", "type": "Client", "client": True,
+                                        "wired": True, "ip": arp.get(m), "site": d.site.name if d.site else None, **fp,
+                                        "href": f"/devices/{d.id}?tab=hosts"})
+                result["links"].append({"source": parent, "target": cid, "a_port": port, "b_port": None, "protocol": "client",
+                                        "client": True, "wired": True, "mesh": False, "speed": None, "util": None, "bps": None,
+                                        "speed_label": port or "wired", "ab_bps": None, "ba_bps": None})
+                added += 1
     result["clients_shown"], result["clients_capped"] = added, capped
 
 

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Scan results{% endblock %}
+{% from "_mac.html" import mac %}
 {% block content %}
 <div class="head"><div><div class="crumb"><a href="/discovery">Discovery</a></div><h1>Scan of {{ job.targets|truncate(50) }}</h1>
   <p>Poller {{ job.poller.name if job.poller else '–' }}, started {{ job.created_at|ago }}.</p></div></div>
@@ -17,13 +18,14 @@
   <div class="ph"><h2>{{ rows|length }} found, {{ new_count }} not monitored yet</h2>{% if hidden_ping_only %}<span class="sub">{{ hidden_ping_only }} ping-only host{{ 's' if hidden_ping_only != 1 else '' }} skipped (<a href="/discovery#ping-only">change</a>)</span>{% endif %}
     <label class="chk"><input type="checkbox" id="all" checked onclick="document.querySelectorAll('input[name=ip]:not(:disabled)').forEach(function (c) { c.checked = this.checked; }, this)"> Select all new</label></div>
   <div class="scroll"><table>
-    <thead><tr><th></th><th>IP address</th><th>Name</th><th>Description</th><th>SNMP</th><th class="n">Ping</th><th>Type</th></tr></thead>
+    <thead><tr><th></th><th>IP address</th><th>Name</th><th>Description</th><th>MAC / vendor</th><th>SNMP</th><th class="n">Ping</th><th>Type</th></tr></thead>
     <tbody>{% for r in rows %}
       <tr>
         <td><input type="checkbox" name="ip" value="{{ r.ip }}" aria-label="Add {{ r.ip }}" {% if r.known %}disabled{% else %}checked{% endif %}></td>
         <td class="mono nw">{{ r.ip }}</td>
-        <td class="nw">{% if r.known %}<a href="/devices/{{ r.known }}">{{ r.sys_name or r.ip }}</a> <span class="tag">monitored</span>{% else %}{{ r.sys_name or '' }}{% endif %}</td>
+        <td class="nw">{% if r.known %}<a href="/devices/{{ r.known }}">{{ r.sys_name or r.ip }}</a> <span class="tag">monitored</span>{% else %}{{ r.sys_name or '' }}{% if not r.sys_name and r.lease_name %}<span title="Name from a DHCP lease or client list">{{ r.lease_name }}</span>{% endif %}{% endif %}</td>
         <td class="dim">{{ (r.sys_descr or '')|truncate(70) }}</td>
+        <td class="nw"{% if r.mac_source %} title="MAC from {{ r.mac_source }}"{% endif %}>{{ mac(r.mac, r.mac_vendor) }}</td>
         <td>{{ r.profile or '–' }}</td>
         <td class="n">{{ '%.1f ms'|format(r.rtt_ms) if r.rtt_ms is not none else '–' }}</td>
         <td>{% if not r.known %}<select name="type_{{ r.ip }}" aria-label="Type for {{ r.ip }}" style="width:auto">{% for t in types %}<option {% if t == r.type %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>{% endif %}</td>
@@ -33,7 +35,7 @@
     <label class="f">Site for the added devices<input type="text" name="site" id="site" list="sites" placeholder="Optional, e.g. HQ"><datalist id="sites">{% for n in site_names %}<option value="{{ n }}">{% endfor %}</datalist></label>
   </div>
   <div class="actions"><button class="btn pri" type="submit" {% if not new_count %}disabled{% endif %}>Add selected devices</button>
-    <span class="dim">Devices that answered SNMP are polled with the credentials that worked; the rest are ping-only.</span></div>
+    <span class="dim">Devices that answered SNMP are polled with the credentials that worked; the rest are ping-only. Hosts that only answer ping are typed from their MAC's vendor where it is clear (a Brother MAC is a printer, an APC one a UPS); <span class="tag priv">randomised</span> marks a private address with no vendor.</span></div>
 </form>
 {% endif %}
 {% endblock %}

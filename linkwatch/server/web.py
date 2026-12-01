@@ -12,12 +12,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
-from ..common.discovery import TargetError, expand_targets, guess_type
-from .discovery import AUTO_ADD, DEVICE_TYPES, PING_ONLY, ping_only_mode, SCHEDULES, add_from_job, in_order, move_profile, ordered_profiles, run_rule, start_job
+from ..common.discovery import TargetError, expand_targets
+from .discovery import AUTO_ADD, DEVICE_TYPES, PING_ONLY, ping_only_mode, SCHEDULES, add_from_job, discovered_host, in_order, move_profile, ordered_profiles, run_rule, start_job
 from ..integrations import REGISTRY, IntegrationError, build
 from .app import flash
 from .db import get_setting, set_setting
-from . import groups, isp, poller_cmds
+from . import fingerprint, groups, isp, poller_cmds
 from .models import (
     Alert,
     AlertRule,
@@ -436,8 +436,9 @@ def discovery_job(request: Request, jid: int):
         ips = [r["ip"] for r in job.results or []]
         known = {ip: did for ip, did in s.execute(select(Device.ip, Device.id).where(Device.ip.in_(ips)))} if ips else {}
         names = {p.id: p.name for p in s.scalars(select(SnmpProfile))}
-        rows = [r | {"known": known.get(r["ip"]), "type": guess_type(r.get("sys_descr"), r.get("sys_object_id")),
-                     "profile": names.get(r.get("profile_id"))} for r in job.results or []]
+        seen = fingerprint.mac_by_ip(s)
+        rows = [r | {"known": known.get(r["ip"]), "profile": names.get(r.get("profile_id"))} | discovered_host(r, seen)
+                for r in job.results or []]
         hidden = 0
         if ping_only_mode(s) == "skip":
             keep = [r for r in rows if r["profile"] or r["known"]]
@@ -466,7 +467,7 @@ async def discovery_add(request: Request, jid: int):
 
 
 DEVICE_TABS = [("overview", "Overview"), ("graphs", "Graphs"), ("ports", "Ports"), ("health", "Health"),
-               ("inventory", "Inventory"), ("neighbours", "Neighbours"), ("events", "Events"), ("alerts", "Alerts")]
+               ("inventory", "Inventory"), ("neighbours", "Neighbours"), ("hosts", "Hosts"), ("events", "Events"), ("alerts", "Alerts")]
 SENSOR_ORDER = ["temperature", "fan", "power", "voltage", "current", "humidity", "frequency", "airflow", "state", "storage",
                 "system", "diskio", "custom"]
 
@@ -500,6 +501,10 @@ def device_detail(request: Request, device_id: int, tab: str = "overview", view:
                                          .where(Neighbor.device_id == d.id).order_by(Neighbor.local_port)).all()
             ctx["seen_by"] = s.scalars(select(Neighbor).options(selectinload(Neighbor.device))
                                        .where(Neighbor.remote_device_id == d.id)).all()
+        extra = d.extra if isinstance(d.extra, dict) else {}
+        ctx["host_count"] = len({r.get("mac") for r in (extra.get("fdb") or []) + (extra.get("arp") or []) if isinstance(r, dict)})
+        if tab == "hosts":
+            ctx["hosts"] = fingerprint.hosts_seen(s, d)
         if tab == "overview":
             ctx["events"] = s.scalars(select(Event).where(Event.device_id == d.id).order_by(Event.id.desc()).limit(10)).all()
         elif tab == "events":

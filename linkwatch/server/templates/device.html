@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_g.html" import graph, panel_graph, ranges, inout, portdot, sevtag, meter, event_rows, sensor_value, sensor_graph, SENSOR_LABELS %}
+{% from "_mac.html" import mac %}
 {% block title %}{{ d.hostname }}{% endblock %}
 {% block content %}
 {% set dev = '/ui/metrics/device/' ~ d.id %}
@@ -29,7 +30,7 @@
   </div>
 </div>
 <nav class="tabs" aria-label="Device sections">
-  {% for key, label in tabs %}<a href="/devices/{{ d.id }}?tab={{ key }}" {% if key == tab %}aria-current="page"{% endif %}>{{ label }}{% if key == 'ports' and port_counts.total %} <span class="dim">{{ port_counts.total }}</span>{% elif key == 'neighbours' and neighbor_count %} <span class="dim">{{ neighbor_count }}</span>{% elif key == 'health' and sensors %} <span class="dim">{{ sensors|length + 4 }}</span>{% elif key == 'alerts' and dev_alerts %} <span class="sev crit" style="padding:0 6px">{{ dev_alerts|length }}</span>{% endif %}</a>{% endfor %}
+  {% for key, label in tabs %}<a href="/devices/{{ d.id }}?tab={{ key }}" {% if key == tab %}aria-current="page"{% endif %}>{{ label }}{% if key == 'ports' and port_counts.total %} <span class="dim">{{ port_counts.total }}</span>{% elif key == 'neighbours' and neighbor_count %} <span class="dim">{{ neighbor_count }}</span>{% elif key == 'hosts' and host_count %} <span class="dim">{{ host_count }}</span>{% elif key == 'health' and sensors %} <span class="dim">{{ sensors|length + 4 }}</span>{% elif key == 'alerts' and dev_alerts %} <span class="sev crit" style="padding:0 6px">{{ dev_alerts|length }}</span>{% endif %}</a>{% endfor %}
 </nav>
 
 {% if tab == 'overview' %}
@@ -166,6 +167,8 @@
       <dt>Type</dt><dd>{{ d.type }}</dd>
       <dt>Platform</dt><dd>{{ d.platform or '–' }}</dd>
       <dt>Serial</dt><dd class="mono">{{ d.serial or '–' }}</dd>
+      {% set ex = d.extra if d.extra is mapping else {} %}{% set own_mac = ex.get('mac') or (ex.get('api') or {}).get('mac') or (ex.get('macs') or [none])[0] %}
+      {% if own_mac %}<dt>MAC</dt><dd>{{ mac(own_mac, ex.get('mac_vendor')) }}{% if (ex.get('macs') or [])|length > 1 %} <span class="dim">+{{ ex.macs|length - 1 }} more interface{{ 's' if ex.macs|length > 2 }}</span>{% endif %}</dd>{% endif %}
       {% if d.sys_object_id %}<dt>sysObjectID</dt><dd class="mono">{{ d.sys_object_id }}</dd>{% endif %}
       {% if d.sys_location %}<dt>Location</dt><dd>{{ d.sys_location }}</dd>{% endif %}
       <dt>Site</dt><dd>{{ d.site.name if d.site else '–' }}</dd>
@@ -177,7 +180,7 @@
   {% set api = d.extra.get('api') if d.extra else None %}
   {% set info = api or d.extra %}
   <div class="p c6"><h2 style="margin-bottom:12px">{{ 'From ' ~ api.integration if api else 'Platform data' }}</h2>
-    {% if info %}<dl class="kv">{% for k, v in info.items() if v is not none and v != '' and k != 'integration' %}<dt>{{ k|replace('_',' ') }}</dt><dd>{% if v is mapping %}{% for kk, vv in v.items() %}{{ kk }}: {{ vv }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ v }}{% endif %}</dd>{% endfor %}</dl>
+    {% if info %}<dl class="kv">{% for k, v in info.items() if v is not none and v != '' and k not in ('integration', 'arp', 'fdb', 'macs', 'vlans', 'ip_addrs', 'mac_vendor') %}<dt>{{ k|replace('_',' ') }}</dt><dd>{% if v is mapping %}{% for kk, vv in v.items() %}{{ kk }}: {{ vv }}{{ ', ' if not loop.last }}{% endfor %}{% else %}{{ v }}{% endif %}</dd>{% endfor %}</dl>
     {% else %}<p class="dim" style="margin:0">Nothing more reported for this device.</p>{% endif %}</div>
   {% if d.inventory %}<div class="p c12"><div class="ph"><h2>Hardware</h2><span class="sub">{{ d.inventory|length }} parts from ENTITY-MIB</span></div>
     <div class="scroll"><table><thead><tr><th>Part</th><th>Type</th><th>Model</th><th>Serial</th><th>Hardware</th><th>Firmware</th><th>Software</th><th>Description</th></tr></thead><tbody>
@@ -197,6 +200,23 @@
   </tbody></table></div>
   {% else %}<p class="dim" style="margin:0">No neighbours. Turn on LLDP (or CDP) on the device and its neighbours; VisCon1 reads LLDP-MIB and CISCO-CDP-MIB over SNMP on every poll.</p>{% endif %}
   {% if seen_by %}<h3 style="margin:16px 0 8px">Seen by other devices</h3><table><tbody>{% for n in seen_by %}<tr><td><a href="/devices/{{ n.device_id }}?tab=neighbours">{{ n.device.hostname }}</a></td><td class="mono">{{ n.local_port or '' }}</td><td class="dim">→ {{ n.remote_port or '' }}</td><td><span class="tag">{{ n.protocol|upper }}</span></td></tr>{% endfor %}</tbody></table>{% endif %}
+</div>
+
+{% elif tab == 'hosts' %}
+<div class="p"><div class="ph"><h2>Hosts seen</h2><span class="sub">From this box's forwarding table (which port) and ARP cache (which address), read over SNMP on every poll</span></div>
+  {% if hosts %}
+  {% set npriv = hosts|selectattr('private')|list|length %}
+  <p class="dim" style="margin-top:0">{{ hosts|length }} MAC{{ 's' if hosts|length != 1 }}{% if npriv %}, <span class="tag priv">{{ npriv }} randomised</span> (private addresses: phones and laptops that may come back under another MAC){% endif %}. The vendor comes from the IEEE OUI registry; the tag is a guess at what kind of device it is.</p>
+  <div class="scroll"><table><thead><tr><th>Port</th><th>MAC / vendor</th><th>Address</th><th class="n">VLAN</th><th>Monitored</th></tr></thead><tbody>
+  {% for h in hosts %}<tr>
+    <td class="mono nw">{{ h.port or '–' }}{% if h.count and h.count > 2 %} <span class="dim" title="{{ h.count }} MACs on this port: probably an uplink or an unmanaged switch">({{ h.count }})</span>{% endif %}</td>
+    <td class="nw">{{ mac(h.mac, h.vendor) }}</td>
+    <td class="mono">{{ h.ip or '' }}</td>
+    <td class="n">{{ h.vlan if h.vlan else '' }}</td>
+    <td>{% if h.device_id %}<a href="/devices/{{ h.device_id }}">open</a>{% endif %}</td>
+  </tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="dim" style="margin:0">Nothing yet. Switches report the MACs they have learned (BRIDGE-MIB or Q-BRIDGE-MIB) and routers and firewalls their ARP cache (IP-MIB) on the next SNMP poll. Cisco IOS switches keep a forwarding table per VLAN that isn't read; their LLDP and CDP neighbours still are.</p>{% endif %}
 </div>
 
 {% elif tab == 'events' %}

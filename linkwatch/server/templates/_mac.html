@@ -1,0 +1,11 @@
+{# A MAC address with its vendor; randomised (private) addresses are highlighted, since the device behind one can
+   come back under a different MAC. Use: {% from "_mac.html" import mac %}{{ mac(value) }} #}
+{% macro mac(value, vendor=None, show_vendor=True) -%}
+{%- if value -%}{%- set f = macinfo(value) -%}
+<span class="mono{{ ' mac-priv' if f.private }}"{% if f.private %} title="Randomised (private) MAC: locally administered, no vendor. Phones and laptops pick one per network and may change it, so this device can reappear under another address."{% elif f.shared %} title="Virtual router MAC (VRRP, CARP, HSRP or GLBP), shared by the routers in a redundancy group"{% endif %}>{{ f.mac or value }}</span>
+{%- if f.private %} <span class="tag priv">randomised</span>
+{%- elif f.shared %} <span class="tag">virtual router</span>
+{%- elif show_vendor and (vendor or f.vendor) %} <span class="dim">{{ vendor or f.vendor }}</span>{% endif %}
+{%- if show_vendor and f.kind and not f.shared %} <span class="tag">{{ f.kind }}</span>{% endif %}
+{%- else %}<span class="dim">–</span>{% endif -%}
+{%- endmacro %}

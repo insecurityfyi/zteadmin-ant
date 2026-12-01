@@ -9,7 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..common.discovery import expand_targets, guess_type
+from ..common.mac import norm_mac
 from .db import get_setting, set_setting
+from .fingerprint import fingerprint, mac_by_ip, type_for
 from .ingest import site_by_name
 from .models import Device, DiscoveryJob, DiscoveryRule, Poller, SnmpProfile, utcnow
 
@@ -67,6 +69,20 @@ def start_job(state, s: Session, poller_id: int, targets: str, profiles: list[Sn
     return job
 
 
+def discovered_host(r: dict, seen: dict[str, dict]) -> dict:
+    """What a scan result adds up to: its MAC (from the poller's own ARP cache, else from an ARP table, DHCP lease or
+    UniFi client list VisCon1 already has), the MAC's vendor, and a device type that falls back on the MAC's hint
+    when SNMP said nothing better than "Network" (a ping-only Brother is a printer, a Hikvision a camera)."""
+    sighting = seen.get(r.get("ip") or "") or {}
+    mac = norm_mac(r.get("mac")) or sighting.get("mac") or ""
+    f = fingerprint(mac) if mac else {}
+    kind = type_for(mac, guess_type(r.get("sys_descr"), r.get("sys_object_id")))
+    return {"type": kind if kind in DEVICE_TYPES else "Network", "mac": mac or None, "mac_vendor": f.get("vendor"),
+            "mac_kind": f.get("kind"), "mac_private": bool(f.get("private")),
+            "mac_source": "poller ARP" if norm_mac(r.get("mac")) else sighting.get("source"),
+            "lease_name": sighting.get("hostname")}
+
+
 def add_from_job(s: Session, job: DiscoveryJob, ips: set[str] | None = None, site_name: str | None = None,
                  types: dict[str, str] | None = None, only_snmp: bool = False) -> int:
     """Create devices for found hosts that aren't monitored yet. ips=None means every result."""
@@ -76,6 +92,7 @@ def add_from_job(s: Session, job: DiscoveryJob, ips: set[str] | None = None, sit
     only_snmp = only_snmp or ping_only_mode(s) == "skip"
     poller = s.get(Poller, job.poller_id) if job.poller_id else None
     group_id = poller.group_id if poller else None     # found by a member of a poller group: the group polls them
+    seen = mac_by_ip(s)
     added = 0
     for r in job.results or []:
         ip = r.get("ip")
@@ -84,10 +101,13 @@ def add_from_job(s: Session, job: DiscoveryJob, ips: set[str] | None = None, sit
         prof = r.get("profile_id") if r.get("profile_id") in valid_profiles else None
         if only_snmp and not prof:
             continue
-        kind = (types or {}).get(ip) or guess_type(r.get("sys_descr"), r.get("sys_object_id"))
-        s.add(Device(hostname=(r.get("sys_name") or ip)[:255], ip=ip, type=kind if kind in DEVICE_TYPES else "Network",
+        host = discovered_host(r, seen)
+        kind = (types or {}).get(ip) or host["type"]
+        extra = {k: v for k, v in (("mac", host["mac"]), ("mac_vendor", host["mac_vendor"])) if v}
+        s.add(Device(hostname=(r.get("sys_name") or host["lease_name"] or ip)[:255], ip=ip,
+                     type=kind if kind in DEVICE_TYPES else "Network",
                      site_id=site.id if site else None, poller_id=job.poller_id, group_id=group_id, snmp_profile_id=prof, ping=True,
-                     source="snmp" if prof else "ping", sys_descr=r.get("sys_descr"), extra={}))
+                     source="snmp" if prof else "ping", sys_descr=r.get("sys_descr"), extra=extra))
         existing.add(ip)
         added += 1
     return added
