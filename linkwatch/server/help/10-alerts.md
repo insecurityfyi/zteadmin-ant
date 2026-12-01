@@ -13,7 +13,9 @@ The **Alerts** menu shows the count of open alerts. Its pages are:
 - **Acknowledged**: alerts someone has acknowledged. They stay until the condition clears.
 - **History**: alerts resolved in the last 7 days.
 
-Press **Acknowledge** on an open alert to show the team you are on it. Acknowledging doesn't silence the condition;
+Press **Acknowledge** on an open alert to show the team you are on it. To clear the whole list at once, press
+**Acknowledge all** at the top of the **Open** page and confirm. It acknowledges only the alerts listed on the page,
+so an alert that opens while you are looking stays open. Acknowledging doesn't silence the condition;
 the alert resolves by itself when the condition stops. Every alert opening, acknowledged and clearing is written to
 the event log (**Alerts > Alert events**).
 

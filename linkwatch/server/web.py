@@ -643,6 +643,26 @@ def alert_ack(request: Request, alert_id: int):
     return back("/alerts")
 
 
+@router.post("/alerts/ack-all")
+async def alert_ack_all(request: Request):
+    """Acknowledge every open alert the person was looking at. The page sends the ids it listed, so an alert
+    that opened after the page loaded is left open for someone to see."""
+    form = await request.form()
+    ids = {int(v) for v in form.getlist("id") if str(v).isdigit()}
+    n = 0
+    if ids:
+        with st(request).db.session() as s:
+            now = utcnow()
+            for a in s.scalars(select(Alert).where(Alert.id.in_(ids), Alert.state == "open")):
+                a.state, a.acked_at = "ack", now
+                n += 1
+            if n:
+                events.log(s, "alert", f"{n} open alert{'s' if n != 1 else ''} acknowledged at once by {_who(request)}",
+                           "info", username=_who(request))
+    flash(request, f"Acknowledged {n} alert{'s' if n != 1 else ''}." if n else "No open alerts to acknowledge.")
+    return back("/alerts")
+
+
 @router.post("/alerts/rules/{rule_id}")
 async def rule_update(request: Request, rule_id: int):
     form = await request.form()
