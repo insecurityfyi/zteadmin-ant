@@ -19,6 +19,20 @@ ZSAI_TABS = [("overview", "Overview"), ("devices", "Devices"), ("activity", "AI 
 ZSCALER_TABS = [("overview", "Overview"), ("zia", "ZIA"), ("zpa", "ZPA"), ("zdx", "ZDX"), ("zcc", "Client Connector"), ("devgroups", "Device groups"), ("ztb", "Zero Trust Branch"), ("ai", "AI")]
 
 
+@router.get("/ui/sync/{iid}")
+def sync_status(iid: int):
+    """Live progress of this integration's sync (or the last one), polled by the progress bar."""
+    from . import syncprogress
+    return syncprogress.get(iid) or {"running": False}
+
+
+@router.get("/ui/sync")
+def sync_running():
+    """Every server-side sync in progress, for the Integrations list."""
+    from . import syncprogress
+    return {str(i): r for i, r in syncprogress.running().items()}
+
+
 @router.get("/integrations/{iid}/overview", response_class=HTMLResponse)
 def integration_overview(request: Request, iid: int, tab: str = "overview"):
     with st(request).db.session() as s:

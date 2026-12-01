@@ -90,11 +90,16 @@ class Meraki(Integration):
 
     def collect(self) -> list[Record]:
         self.data: dict[str, Any] = {"type": "meraki", "unavailable": []}
+        self.progress("Organization", done=0, total=5)
         org = self.org_id()
+        self.progress("Networks", done=1)
         nets = self._paged(f"/organizations/{org}/networks")
         networks = {n["id"]: n.get("name") for n in nets}
+        self.progress("Device status", done=2)
         statuses = {s["serial"]: s for s in self._paged(f"/organizations/{org}/devices/statuses")}
+        self.progress("Devices", done=3)
         devices = self._paged(f"/organizations/{org}/devices")
+        self.progress("Uplinks, clients and licensing", done=4)
         self._telemetry(org, nets, devices, statuses)
         out: list[Record] = []
         for d in devices:

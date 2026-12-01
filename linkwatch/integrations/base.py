@@ -75,6 +75,18 @@ class Integration:
     def collect(self) -> list[Record]:  # pragma: no cover - abstract
         raise NotImplementedError
 
+    # Set by whoever runs collect() to see how far it has got (the server's sync progress bar). Optional.
+    progress_cb: Any = None
+
+    def progress(self, stage: str | None = None, done: int | None = None, total: int | None = None,
+                 detail: str | None = None) -> None:
+        """Report a stage ("ZIA"), how many of ``total`` stages are done, or a detail ("2,000 devices so far")."""
+        if self.progress_cb is not None:
+            try:
+                self.progress_cb(stage=stage, done=done, total=total, detail=detail)
+            except Exception:  # noqa: BLE001 - progress must never break a sync
+                pass
+
     # Optional extra payload beyond device records (UniFi clients, SSIDs, WAN...). Set by collect().
     data: dict[str, Any] | None = None
 

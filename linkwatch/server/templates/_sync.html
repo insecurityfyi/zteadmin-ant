@@ -1,0 +1,8 @@
+{# Sync progress bar for a server-side integration. app.js polls /ui/sync/<id> and redraws it. #}
+{% macro sync_bar(integ, cls) %}{% if cls and cls.runs_on == 'server' %}{% set sp = sync_state(integ.id) or {} %}
+<div class="syncbar{{ ' running' if sp.running else '' }}" data-sync="{{ integ.id }}" data-running="{{ '1' if sp.running else '0' }}" role="status" aria-live="polite"{% if not sp.running and not sp.last %} hidden{% endif %}>
+  {% if sp.running %}<div class="sb-top"><b>Syncing</b> <span class="sb-stage">{{ sp.stage }}</span>{% if sp.detail %} <span class="dim">· {{ sp.detail }}</span>{% endif %}
+    <span class="sb-right dim">{% if sp.total %}{{ sp.done or 0 }} of {{ sp.total }} · {% endif %}{{ sp.elapsed|round|int }} s</span></div>
+    <div class="sb-track{{ '' if sp.percent is not none else ' indet' }}"><b style="width:{{ sp.percent if sp.percent is not none else 30 }}%"></b></div>
+  {% elif sp.last %}<div class="sb-top dim">Last sync {{ 'took' if sp.last.ok else 'failed after' }} {{ sp.last.seconds }} s</div>{% endif %}
+</div>{% endif %}{% endmacro %}

@@ -249,9 +249,9 @@ class SSEIntegration(Integration):
         self.data = self._blank()
         records: list[Record] = []
         self.prepare()
-        for section in self.sections:
-            if not self.enabled(section):
-                continue
+        todo = [x for x in self.sections if self.enabled(x)]
+        for n, section in enumerate(todo):
+            self.progress(self.tab_label(section), done=n, total=len(todo))
             try:
                 got = self._run_section(section)
                 records.extend(got)

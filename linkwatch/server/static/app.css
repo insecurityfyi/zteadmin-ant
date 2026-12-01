@@ -428,3 +428,15 @@ body > .copyright{margin:0;padding:4px 12px;font-size:11px;flex:none}
 @media (max-width:900px){.help-layout{grid-template-columns:1fr}.help-side{position:static;max-height:none}}
 .help-cards>.p,.help-layout>.p{grid-column:auto}
 @media (max-width:900px){.help-side .ch-lbl,.help-side .help-chapters{display:none}}
+/* integration sync progress */
+.syncbar{margin:0 0 14px;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:13.5px}
+.syncbar.running{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.syncbar .sb-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 6px}
+.syncbar .sb-right{margin-left:auto;font-variant-numeric:tabular-nums}
+.syncbar .sb-steps{display:inline}.syncbar .sb-steps summary{display:inline;cursor:pointer;text-decoration:underline dotted}
+.sb-track{position:relative;height:6px;margin-top:8px;border-radius:3px;background:var(--soft);overflow:hidden}
+.sb-track b{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--accent);transition:width .4s ease}
+.sb-track.indet b{animation:sb-slide 1.4s ease-in-out infinite}
+@keyframes sb-slide{0%{left:-30%}100%{left:100%}}
+@media (prefers-reduced-motion:reduce){.sb-track.indet b{animation:none;left:0;width:100%!important;opacity:.5}.sb-track b{transition:none}}
+.sb-mini{color:var(--accent);font-weight:500}

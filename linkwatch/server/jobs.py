@@ -16,36 +16,55 @@ from .models import DeviceMetric, Integration, IntegrationMetric, Poller, PortMe
 log = logging.getLogger("linkwatch.jobs")
 
 
-def run_server_integration(app_state, integration_id: int) -> None:
-    """Collect one cloud integration (Zscaler, Meraki) and ingest it."""
-    db, vault = app_state.db, app_state.vault
-    with db.session() as s:
-        integ = s.get(Integration, integration_id)
-        if integ is None:
-            return
-        kind, cfg = integ.kind, vault.open(integ.config_enc)
+def run_server_integration(app_state, integration_id: int, claimed: bool = False) -> None:
+    """Collect one cloud integration (Zscaler, Meraki) and ingest it, reporting progress to syncprogress.
+
+    ``claimed`` means the caller already called ``syncprogress.start()`` (Sync now does, so the page it redirects to
+    shows the bar at once). A second sync of the same integration while one is running is skipped.
+    """
+    from . import syncprogress
+    if not claimed and not syncprogress.start(integration_id):
+        log.info("Integration %s is already syncing; skipped", integration_id)
+        return
     item = {"ok": False, "error": None, "records": [], "warnings": []}
     try:
-        client = build(kind, cfg)
+        db, vault = app_state.db, app_state.vault
+        with db.session() as s:
+            integ = s.get(Integration, integration_id)
+            if integ is None:
+                return
+            kind, cfg = integ.kind, vault.open(integ.config_enc)
+        label = REGISTRY[kind].label if kind in REGISTRY else kind
+        syncprogress.update(integration_id, stage=f"Connecting to {label}")
         try:
-            item["records"] = client.collect()
-            item["warnings"] = list(getattr(client, "errors", []) or [])
-            item["data"] = getattr(client, "data", None)
-            item["ok"] = True
-        finally:
-            client.close()
-    except IntegrationError as exc:
-        item["error"] = str(exc)
+            client = build(kind, cfg)
+            client.progress_cb = lambda **kw: syncprogress.update(integration_id, **kw)
+            try:
+                syncprogress.update(integration_id, stage=f"Reading {label}")
+                item["records"] = client.collect()
+                item["warnings"] = list(getattr(client, "errors", []) or [])
+                item["data"] = getattr(client, "data", None)
+                item["ok"] = True
+            finally:
+                client.close()
+        except IntegrationError as exc:
+            item["error"] = str(exc)
+        except Exception as exc:
+            log.exception("Integration %s crashed", integration_id)
+            item["error"] = f"{exc.__class__.__name__}: {exc}"
+        syncprogress.update(integration_id, stage="Saving results", detail=f"{len(item['records']):,} objects")
+        with db.session() as s:
+            integ = s.get(Integration, integration_id)
+            if integ is None:
+                return
+            alerter = Alerter(s)
+            ingest_integration(s, alerter, integ, item)
+        app_state.notifier.dispatch(alerter.events)
     except Exception as exc:
-        log.exception("Integration %s crashed", integration_id)
-        item["error"] = f"{exc.__class__.__name__}: {exc}"
-    with db.session() as s:
-        integ = s.get(Integration, integration_id)
-        if integ is None:
-            return
-        alerter = Alerter(s)
-        ingest_integration(s, alerter, integ, item)
-    app_state.notifier.dispatch(alerter.events)
+        item["ok"], item["error"] = False, item["error"] or f"{exc.__class__.__name__}: {exc}"
+        raise
+    finally:
+        syncprogress.finish(integration_id, ok=bool(item["ok"]), error=item["error"], warnings=item["warnings"])
 
 
 def check_pollers(app_state) -> None:

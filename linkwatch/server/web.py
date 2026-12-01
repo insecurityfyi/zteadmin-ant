@@ -1099,8 +1099,12 @@ async def integration_sync(request: Request, iid: int):
             raise HTTPException(404)
         kind, pid = integ.kind, integ.poller_id
     if REGISTRY[kind].runs_on == "server":
-        await asyncio.to_thread(run_server_integration, st(request), iid)
-        flash(request, "Synced.")
+        from . import syncprogress
+        if syncprogress.start(iid):
+            # runs in the background; the page we send the browser back to shows its progress and reloads when done
+            asyncio.get_running_loop().run_in_executor(None, run_server_integration, st(request), iid, True)
+        else:
+            flash(request, "A sync is already running. Its progress is shown below.", "warn")
     else:
         await st(request).hub.push_config(pid) if pid else None
         flash(request, "Sent the latest settings to the poller; it runs on the next cycle.")
