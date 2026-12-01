@@ -16,7 +16,7 @@ from .web import back, render, st
 router = APIRouter(include_in_schema=False)
 ZSAI_TABS = [("overview", "Overview"), ("devices", "Devices"), ("activity", "AI activity"), ("ai", "AI tools"),
              ("policy", "Policies & enrollment"), ("audit", "Audit log")]
-ZSCALER_TABS = [("overview", "Overview"), ("zia", "ZIA"), ("zpa", "ZPA"), ("zdx", "ZDX"), ("zcc", "Client Connector"), ("ztb", "Zero Trust Branch"), ("ai", "AI")]
+ZSCALER_TABS = [("overview", "Overview"), ("zia", "ZIA"), ("zpa", "ZPA"), ("zdx", "ZDX"), ("zcc", "Client Connector"), ("devgroups", "Device groups"), ("ztb", "Zero Trust Branch"), ("ai", "AI")]
 
 
 @router.get("/integrations/{iid}/overview", response_class=HTMLResponse)

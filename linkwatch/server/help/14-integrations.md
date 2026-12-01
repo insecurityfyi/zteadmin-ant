@@ -36,7 +36,7 @@ failing integration opens the built-in **Integration failing** alert.
 
 | Platform | Highlights |
 | --- | --- |
-| **Zscaler** (OneAPI) | ZIA locations and tunnels, ZPA App Connectors, ZDX app scores, Client Connector fleet, Zero Trust Branch sites, and an **AI** tab with generative AI app usage, AI & ML policy, DLP rules covering AI, and AI Guard |
+| **Zscaler** (OneAPI) | ZIA locations and tunnels, ZPA App Connectors, ZDX app scores, Client Connector fleet, ZIA device groups with the devices in each, Zero Trust Branch sites, and an **AI** tab with generative AI app usage, AI & ML policy, DLP rules covering AI, and AI Guard |
 | **Zscaler Endpoint AI Security** | Device fleet, AI activity and high-severity events, AI assistants, MCP servers, local models and AI browser extensions, policies, enrollment tokens and audit log |
 | **Netskope**, **Cato Networks**, **Prisma Access** | One shared layout: Overview, Sites & tunnels, Private access, Users & devices, Policies, Apps & AI, DLP |
 | **Cloudflare Zero Trust** | The shared tabs plus Gateway (DNS, HTTP and network traffic, top blocked domains), Access (apps, logins, service token expiry), DEX & posture, Zones (SSL, traffic, WAF events) and Audit log |
@@ -69,6 +69,17 @@ The **AI** tab shows which generative AI apps people use (users, data uploaded a
 state), how ZIA's AI & ML rules treat each app, and which DLP rules cover AI. Usage comes from Z-Insights, which runs
 24 to 48 hours behind, so it covers the 7 days ending yesterday. With control actions allowed, admins can change AI &
 ML rules and app sanctioning, activate ZIA changes, and manage AI Guard objects.
+
+### Zscaler Device groups tab
+
+Neither the ZIA nor the Client Connector portal lists which devices are in which device group. The **Device groups**
+tab does: every ZIA device group (predefined OS groups, No Client Connector, Cloud Browser Isolation and any custom
+groups), with the devices in each, and a table of every device with its groups, owner, OS and model. When the
+**Client Connector** option is on too, each device is matched by hostname to Client Connector for its agent version,
+registration state and last seen time. It needs **ZIA** turned on, and is refreshed with the rest of the integration.
+
+A group that ZIA returns without device names is filled by matching its group type and OS, and is marked
+**inferred**. Device groups in the Client Connector portal (used for app profiles) aren't in Zscaler's public API.
 
 ### Endpoint AI Security
 

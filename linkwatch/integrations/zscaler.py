@@ -10,6 +10,8 @@ production clouds). Paths follow Zscaler's own Python SDK:
 * ZPA   /zpa/mgmtconfig/v1/admin/customers/{customerId}/connector
 * ZDX   /zdx/v1/apps
 * ZCC   /zcc/papi/public/v1/getDevices
+* ZIA device groups  /zia/api/v1/deviceGroups?includeDeviceInfo=true&includePseudoGroups=true,
+        /zia/api/v1/deviceGroups/devices (devices running Client Connector, with group type, owner and OS)
 * ZTB   /ztb/api/v2/Site/   (marked experimental in the SDK as well)
 * AI    POST /zins/graphql (Z-Insights SHADOW_IT), /zia/api/v1/webApplicationRules/AI_ML,
         /zia/api/v1/cloudApplications/policy?appClass=AI_ML, /zia/api/v1/webDlpRules, /aiguard/v1/...
@@ -300,7 +302,7 @@ class AITelemetry:
                       extra={"product": "ai", "apps": len(apps), "unsanctioned": unsanctioned, "rules": len(ai.get("rules") or [])})
 
 
-PRODUCTS = ("zia", "zpa", "zdx", "zcc", "ztb", "ai")
+PRODUCTS = ("zia", "zpa", "zdx", "zcc", "devgroups", "ztb", "ai")
 
 
 class Zscaler(AIControl, AITelemetry, Integration):
@@ -318,6 +320,9 @@ class Zscaler(AIControl, AITelemetry, Integration):
         Field("zpa", "ZPA App Connectors", "bool", required=False, default=True),
         Field("zdx", "ZDX application scores", "bool", required=False, default=True),
         Field("zcc", "Client Connector device counts", "bool", required=False, default=True),
+        Field("devgroups", "ZIA device groups and their devices", "bool", required=False, default=True,
+              help="Which Client Connector devices are in which ZIA device group, from the ZIA device groups API. "
+                   "Needs ZIA turned on and the API client's ZIA role."),
         Field("ztb", "Zero Trust Branch sites (experimental)", "bool", required=False, default=False),
         Field("ai", "Generative AI usage and policy", "bool", required=False, default=True,
               help="AI apps seen by Shadow IT (Z-Insights), AI & ML Cloud App Control rules, DLP rules that cover AI apps, and AI Guard. Refreshed hourly."),
@@ -435,6 +440,8 @@ class Zscaler(AIControl, AITelemetry, Integration):
 
     def _enabled(self, product: str) -> bool:
         default = next(f.default for f in self.fields if f.name == product)
+        if product == "devgroups" and not self._enabled("zia"):
+            return False                      # a ZIA API: off whenever ZIA is
         return bool(self.config.get(product, default))
 
     # collection ---------------------------------------------------------
@@ -442,6 +449,7 @@ class Zscaler(AIControl, AITelemetry, Integration):
         records: list[Record] = []
         self.errors = []
         self.data = {"type": "zscaler", "products": {}, "unavailable": []}
+        self._zcc_raw = []
         for product in PRODUCTS:
             if not self._enabled(product):
                 continue
@@ -567,6 +575,7 @@ class Zscaler(AIControl, AITelemetry, Integration):
             devices.extend(chunk)
             if len(chunk) < 5000:
                 break
+        self._zcc_raw = devices
         versions = Counter(str(d.get("agentVersion") or "unknown") for d in devices)
         oses = Counter(str(d.get("osVersion") or d.get("type") or "unknown").split(" ")[0] for d in devices)
         states = Counter(str(d.get("registrationState") or "unknown") for d in devices)
@@ -582,6 +591,63 @@ class Zscaler(AIControl, AITelemetry, Integration):
             detail=f"{len(devices)} enrolled devices, {len(versions)} agent versions",
             extra={"product": "zcc", "devices": len(devices), "versions": dict(versions.most_common(10)), "os": dict(oses.most_common(10))},
         )]
+
+    def _collect_devgroups(self) -> list[Record]:
+        """ZIA device groups and the devices in each. Neither admin portal lists this membership.
+
+        ``GET /deviceGroups?includeDeviceInfo=true`` gives each group's ``deviceNames`` (comma separated) and
+        ``deviceCount``; ``GET /deviceGroups/devices`` gives every device with its ``deviceGroupType``, ``osType``,
+        owner and model. A device is in a group when the group names it; for a group that lists no names it is matched
+        on group type and OS (a group with OS ``ANY`` takes every OS), and marked as inferred.
+        """
+        groups = self.api("/zia/api/v1/deviceGroups", {"includeDeviceInfo": "true", "includePseudoGroups": "true"}) or []
+        devices = self._zia_paged("/zia/api/v1/deviceGroups/devices", page_size=1000)
+        zcc = {}
+        for d in getattr(self, "_zcc_raw", None) or []:
+            for key in (d.get("machineHostname"), d.get("hostname"), d.get("name")):
+                if key:
+                    zcc.setdefault(str(key).strip().lower(), d)
+        rows: list[dict] = []
+        by_name: dict[str, list[int]] = {}
+        for d in devices:
+            host = d.get("hostName") or d.get("hostname")
+            z = zcc.get(str(host or "").strip().lower()) or zcc.get(str(d.get("name") or "").strip().lower())
+            rows.append({"id": d.get("id"), "name": d.get("name"), "host": host, "owner": d.get("ownerName"),
+                         "owner_id": d.get("ownerUserId"), "type": d.get("deviceGroupType"), "os": d.get("osType"),
+                         "os_version": d.get("osVersion"), "model": d.get("deviceModel"), "groups": [],
+                         "zcc": {"version": z.get("agentVersion"), "state": z.get("registrationState"),
+                                 "last_seen": z.get("lastSeenTime") or z.get("last_seen_time")} if z else None})
+            for key in {str(d.get("name") or "").strip().lower(), str(host or "").strip().lower()} - {""}:
+                by_name.setdefault(key, []).append(len(rows) - 1)
+        out_groups: list[dict] = []
+        for g in sorted(groups, key=lambda g: (not g.get("predefined"), str(g.get("name") or "").lower())):
+            listed = [n.strip() for n in str(g.get("deviceNames") or "").split(",") if n.strip()]
+            members: set[int] = set()
+            unknown: list[str] = []
+            if listed:
+                for n in listed:
+                    hit = by_name.get(n.lower())
+                    if hit:
+                        members.update(hit)
+                    else:
+                        unknown.append(n)
+                how = "listed"
+            else:
+                gos = str(g.get("osType") or "ANY").upper()
+                members = {i for i, r in enumerate(rows) if g.get("groupType") and r["type"] == g.get("groupType")
+                           and (gos == "ANY" or str(r["os"] or "").upper() == gos)}
+                how = "inferred" if members else "none"
+            for i in members:
+                rows[i]["groups"].append(g.get("name"))
+            count = g.get("deviceCount")
+            out_groups.append({"id": g.get("id"), "name": g.get("name"), "type": g.get("groupType"), "os": g.get("osType"),
+                               "predefined": bool(g.get("predefined")), "description": g.get("description"),
+                               "count": count if isinstance(count, int) else len(members) + len(unknown),
+                               "members": sorted(i for i in members if i < 5000), "unknown": unknown[:500], "how": how})
+        ungrouped = sum(1 for r in rows if not r["groups"])
+        self.data["devgroups"] = {"groups": out_groups, "devices": rows[:5000], "total": len(rows), "ungrouped": ungrouped,
+                                  "zcc_matched": sum(1 for r in rows if r["zcc"]), "zcc_checked": bool(zcc)}
+        return []
 
     def _ztb_legacy(self, path: str) -> Any:
         """ZTB's own API key flow: POST /api/v3/api-key-auth/login -> delegate_token -> Bearer."""
