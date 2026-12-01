@@ -1,7 +1,7 @@
 ---
 title: Path probes
 summary: MTR-style hop-by-hop traces from your pollers to any target, with loss, latency, providers and route changes.
-keywords: path, probe, mtr, traceroute, trace, hop, latency, loss, jitter, asn, provider, route change, network change, icmp, tcp, udp, overlay, tunnel, ipsec, gre, wireguard, tls, vpn, mtu, pmtu, zscaler, sse
+keywords: path, probe, path map, map, geographic, geo-ip, geoip, city, location, topology, mtr, traceroute, trace, hop, latency, loss, jitter, asn, provider, route change, network change, icmp, tcp, udp, overlay, tunnel, ipsec, gre, wireguard, tls, vpn, mtu, pmtu, zscaler, sse
 ---
 # Path probes
 
@@ -45,6 +45,37 @@ The first result arrives within a minute. **Run now** on the probe page runs it 
   numbers, such as a new transit provider; it is also written to the event log. **View path** shows that run.
 
 With more than one poller, each has its own tab.
+
+## Path map
+
+**Path map** (the button on the Path probes page) shows the latest run of every probe from every poller on one
+page, with the same hop details as the probe page. Pick a poller at the top to show only its paths. It refreshes
+every minute.
+
+- **Topology** (the default) stacks each poller's paths into one tree. A hop that several paths go through, such as
+  your gateway or your ISP's first router, is drawn once with a small badge saying how many paths share it, and the
+  paths branch off where they part. Hops are grouped in the same network bands as the probe page, use the same loss
+  colours, and tunnels show as dashed teal links with their label (a `?` means inferred).
+- **Geographic** puts each hop on a world map in the city its address is registered to. Scroll or use **+** and
+  **−** to zoom, drag to move, and **Fit** to see everything again. When a city's hops would overlap another
+  city's, they are drawn as one bubble with the number of hops; click it to zoom in, and once there is room the
+  bubble opens into separate hops. Paths are coloured by poller, and the selected path is drawn bright with the
+  latency each long link adds.
+
+Click a hop or a probe to select it. The panel on the right shows the selected path's hops, any tunnels, and the
+selected hop's loss, packets sent, last, average, best and worst latency, standard deviation and jitter, where it
+was placed and how, and which other paths cross it. **Open probe** goes to its full page.
+
+### Where hops are placed
+
+A public hop is placed by geo-IP: first the city database on the server, then an online lookup (RIPEstat's copy of
+MaxMind GeoLite, cached for 30 days). Set either up under **Settings › Geo-IP**: download DB-IP's free *IP to City
+Lite* file with one button (refreshed monthly), or upload a MaxMind DB city file (`.mmdb`), such as GeoLite2 City.
+
+Private, CGNAT and silent hops have no location of their own, so they sit with the hop before them, or with the
+poller for the first hops. A poller is placed by the public address it connects to VisCon1 from. Geo-IP shows where
+an address is registered, which is usually but not always where the router is: backbone routers and anycast
+addresses (such as 1.1.1.1 and 8.8.8.8) can show up in the provider's home city.
 
 ## Overlays and tunnels
 

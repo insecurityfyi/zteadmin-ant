@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from . import events, overlays, paths
+from . import events, overlays, pathmap, paths
 from .alerts import Alerter
 from .models import Alert, PathProbe, PathResult, Poller, utcnow
 from .web import _who, back, flash, render, st
@@ -129,6 +129,23 @@ def _read(form, probe) -> list[str]:
 def _push(request: Request, poller_ids) -> None:
     for pid in set(poller_ids or []):
         st(request).hub.push_config_soon(pid)
+
+
+@router.get("/probes/map", response_class=HTMLResponse)
+def probe_map(request: Request, poller: int = 0):
+    """Every path probe's latest run on one page: a topology (one tree per poller) and a geographic map."""
+    with st(request).db.session() as s:
+        used = sorted({pid for p in s.scalars(select(PathProbe)) for pid in p.poller_ids or []})
+        names = {p.id: p.name for p in s.scalars(select(Poller).where(Poller.id.in_(used)))} if used else {}
+        count = s.scalar(select(func.count(PathProbe.id))) or 0
+    return render(request, "pathmap.html", {"pollers": sorted(names.items(), key=lambda x: x[1].lower()), "poller": poller,
+                                            "count": count})
+
+
+@router.get("/ui/pathmap", include_in_schema=False)
+def probe_map_data(request: Request, poller: int = 0):
+    with st(request).db.session() as s:
+        return pathmap.build(s, st(request).config, poller)
 
 
 @router.get("/probes/new", response_class=HTMLResponse)

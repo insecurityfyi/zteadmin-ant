@@ -134,6 +134,8 @@ def rollup_and_prune(app_state) -> None:
             s.execute(delete(model).where(model.hourly.is_(True), model.ts < hourly_cut))
         from .paths import prune
         prune(s)
+        from .geoip import prune as prune_geo
+        prune_geo(s)
         from .speedtest import prune as prune_speedtests
         prune_speedtests(s)
     log.info("Rollup done up to %s", hour_end)
@@ -187,6 +189,8 @@ async def background(app_state) -> None:
                 await asyncio.to_thread(prune_audit, app_state)
                 from .sso import refresh_metadata_job
                 await asyncio.to_thread(refresh_metadata_job, app_state)
+                from .geoip import refresh_job as refresh_geoip
+                await asyncio.to_thread(refresh_geoip, app_state)
         except asyncio.CancelledError:
             raise
         except Exception:

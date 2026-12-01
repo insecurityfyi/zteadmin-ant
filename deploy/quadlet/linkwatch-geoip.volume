@@ -1,0 +1,4 @@
+# City database for the geographic path map (DB-IP City Lite or an uploaded GeoLite2 file, about 130 MB);
+# Administration > Settings > Geo-IP manages it. Safe to delete: the map falls back to online lookups.
+[Volume]
+VolumeName=linkwatch-geoip

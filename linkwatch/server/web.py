@@ -7,6 +7,7 @@ import io
 from datetime import timedelta
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, or_, select
@@ -17,7 +18,7 @@ from .discovery import AUTO_ADD, DEVICE_TYPES, PING_ONLY, ping_only_mode, SCHEDU
 from ..integrations import REGISTRY, IntegrationError, build
 from .app import flash
 from .db import get_setting, set_setting
-from . import fingerprint, groups, isp, poller_cmds
+from . import fingerprint, geoip, groups, isp, poller_cmds
 from .models import (
     Alert,
     AlertRule,
@@ -1165,8 +1166,9 @@ def settings(request: Request):
         base_name = (get_setting(s, "poller_base_name", "") or "").strip()
         next_name = poller_cmds.next_poller_name(s, base_name) if base_name else None
         isp_ranges, isp_lookup = isp.ranges_text(isp.ranges(s)), isp.lookup_enabled(s)
+        geo = geoip.file_status(s, st(request).config)
     return render(request, "settings.html", {
-        "isp_ranges": isp_ranges, "isp_lookup": isp_lookup,
+        "isp_ranges": isp_ranges, "isp_lookup": isp_lookup, "geo": geo,
         "profiles": profiles, "usage": usage, "transports": transports, "keys": keys, "interval": interval,
         "base_name": base_name, "next_name": next_name,
         "transport_kinds": TRANSPORT_KINDS, "auth_protocols": SNMP_AUTH, "priv_protocols": SNMP_PRIV,
@@ -1196,6 +1198,57 @@ def settings_isps(request: Request, ranges: str = Form(""), lookup: str = Form("
         set_setting(s, isp.LOOKUP_SETTING, "on" if lookup else "off")
     flash(request, f"Saved {len(rows)} ISP range{'s' if len(rows) != 1 else ''}; online lookup {'on' if lookup else 'off'}.")
     return back("/settings#isps")
+
+
+@router.post("/settings/geoip")
+def settings_geoip(request: Request, online: str = Form(""), auto: str = Form("")):
+    with st(request).db.session() as s:
+        set_setting(s, geoip.ONLINE_SETTING, "on" if online else "off")
+        set_setting(s, geoip.AUTO_SETTING, "on" if auto else "off")
+        events.log(s, "config", f"Geo-IP settings changed by {_who(request)}", "info", username=_who(request))
+    flash(request, f"Online geo lookups {'on' if online else 'off'}; monthly DB-IP refresh {'on' if auto else 'off'}.")
+    return back("/settings#geoip")
+
+
+@router.post("/settings/geoip/download")
+async def settings_geoip_download(request: Request):
+    def run():
+        with st(request).db.session() as s:
+            info = geoip.download_dbip(s, st(request).config)
+            events.log(s, "config", f"Geo-IP database {info['name']} downloaded by {_who(request)}", "info", username=_who(request))
+            return info
+    try:
+        info = await asyncio.to_thread(run)
+    except (httpx.HTTPError, ValueError, OSError) as exc:
+        flash(request, f"Could not download the DB-IP city database: {exc}", "warn")
+        return back("/settings#geoip")
+    flash(request, f"{info['name']} installed. The path map now places hops with it.")
+    return back("/settings#geoip")
+
+
+@router.post("/settings/geoip/upload")
+async def settings_geoip_upload(request: Request, file: UploadFile = File(...)):
+    def run():
+        with st(request).db.session() as s:
+            info = geoip.install_upload(s, st(request).config, file.file, file.filename or "")
+            events.log(s, "config", f"Geo-IP database {info['name']} uploaded by {_who(request)}", "info", username=_who(request))
+            return info
+    try:
+        info = await asyncio.to_thread(run)
+    except (ValueError, OSError) as exc:
+        flash(request, f"Could not use that file: {exc}", "warn")
+        return back("/settings#geoip")
+    flash(request, f"{info['type']} database installed. The path map now places hops with it.")
+    return back("/settings#geoip")
+
+
+@router.post("/settings/geoip/remove")
+def settings_geoip_remove(request: Request):
+    with st(request).db.session() as s:
+        geoip.remove_file(s, st(request).config)
+        events.log(s, "config", f"Geo-IP database removed by {_who(request)}", "info", username=_who(request))
+    flash(request, "City database removed.")
+    return back("/settings#geoip")
 
 
 @router.post("/settings/pollers")

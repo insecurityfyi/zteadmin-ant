@@ -11,9 +11,11 @@ COPY linkwatch ./linkwatch
 ARG LW_BUILD=dev
 ENV LW_BUILD=${LW_BUILD}
 RUN useradd --create-home --uid 10001 linkwatch \
- && mkdir -p /var/lib/linkwatch/nss && chown -R linkwatch /var/lib/linkwatch
+ && mkdir -p /var/lib/linkwatch/nss /var/lib/linkwatch/geoip && chown -R linkwatch /var/lib/linkwatch
 # Zscaler Cloud NSS logs (size-capped; see docs/zscaler-cloud-nss.md). Mount the linkwatch-nss volume here.
 ENV LW_NSS_DIR=/var/lib/linkwatch/nss
+# city database for the geographic path map (see linkwatch/server/geoip.py). Mount the linkwatch-geoip volume here.
+ENV LW_GEOIP_DIR=/var/lib/linkwatch/geoip
 USER linkwatch
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=4).status==200 else 1)"

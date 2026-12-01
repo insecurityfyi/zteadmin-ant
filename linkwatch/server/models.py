@@ -544,6 +544,18 @@ class AsnInfo(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class GeoInfo(Base):
+    """Cached city and coordinates for an address seen on a path, for the path map (see geoip.py)."""
+    __tablename__ = "geo_info"
+    ip: Mapped[str] = mapped_column(String(45), primary_key=True)
+    city: Mapped[str | None] = mapped_column(String(120))
+    region: Mapped[str | None] = mapped_column(String(120))
+    country: Mapped[str | None] = mapped_column(String(2))
+    lat: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class ProcessedBatch(Base):
     """Batch IDs already ingested, so a batch resent after a reconnect is not counted twice."""
     __tablename__ = "processed_batches"
