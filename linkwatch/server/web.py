@@ -18,7 +18,7 @@ from .discovery import AUTO_ADD, DEVICE_TYPES, PING_ONLY, ping_only_mode, SCHEDU
 from ..integrations import REGISTRY, IntegrationError, build
 from .app import flash
 from .db import get_setting, set_setting
-from . import fingerprint, geoip, groups, isp, poller_cmds
+from . import fingerprint, geoip, georules, groups, isp, poller_cmds
 from .models import (
     Alert,
     AlertRule,
@@ -1170,11 +1170,12 @@ def settings(request: Request):
         next_name = poller_cmds.next_poller_name(s, base_name) if base_name else None
         isp_ranges, isp_lookup = isp.ranges_text(isp.ranges(s)), isp.lookup_enabled(s)
         geo = geoip.file_status(s, st(request).config)
+        geo_rules = georules.text(georules.load(s))
         from .assistant import Settings as AssistantSettings
         ai = AssistantSettings.load(s, st(request).vault)
     return render(request, "settings.html", {
         "ai": ai, "ai_key": mask(ai.api_key), "ai_models": request.session.get("assistant_models") or [],
-        "isp_ranges": isp_ranges, "isp_lookup": isp_lookup, "geo": geo,
+        "isp_ranges": isp_ranges, "isp_lookup": isp_lookup, "geo": geo, "geo_rules": geo_rules,
         "profiles": profiles, "usage": usage, "transports": transports, "keys": keys, "interval": interval,
         "base_name": base_name, "next_name": next_name,
         "transport_kinds": TRANSPORT_KINDS, "auth_protocols": SNMP_AUTH, "priv_protocols": SNMP_PRIV,
@@ -1213,6 +1214,20 @@ def settings_geoip(request: Request, online: str = Form(""), auto: str = Form(""
         set_setting(s, geoip.AUTO_SETTING, "on" if auto else "off")
         events.log(s, "config", f"Geo-IP settings changed by {_who(request)}", "info", username=_who(request))
     flash(request, f"Online geo lookups {'on' if online else 'off'}; monthly DB-IP refresh {'on' if auto else 'off'}.")
+    return back("/settings#geoip")
+
+
+@router.post("/settings/geoip/rules")
+def settings_geoip_rules(request: Request, rules: str = Form("")):
+    rows, bad = georules.parse(rules)
+    if bad:
+        flash(request, "Could not read: " + "; ".join(bad[:5]) + ". Write one IP or CIDR = lat, lon, city, country "
+              "(or = anycast, or = geoip) per line.", "warn")
+        return back("/settings#geoip")
+    with st(request).db.session() as s:
+        georules.save(s, rows)
+        events.log(s, "config", f"Path map location overrides changed by {_who(request)}", "info", username=_who(request))
+    flash(request, f"Saved {len(rows)} location override{'s' if len(rows) != 1 else ''}.")
     return back("/settings#geoip")
 
 

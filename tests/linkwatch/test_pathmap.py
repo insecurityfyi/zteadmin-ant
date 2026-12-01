@@ -8,7 +8,7 @@ import httpx
 import pytest
 import respx
 
-from linkwatch.server import geoip, pathmap, paths
+from linkwatch.server import geoip, georules, pathmap, paths
 from linkwatch.server.db import Database, get_setting, set_setting
 from linkwatch.server.ingest import ingest_batch
 from linkwatch.server.models import AsnInfo, GeoInfo, PathProbe, Poller, utcnow
@@ -113,6 +113,41 @@ def test_locate_path_places_private_and_silent_hops():
     assert [p["city"] for p, _ in unplaced_poller][:2] == ["Ashburn", "Ashburn"] and unplaced_poller[0][1] == "next"
 
 
+def test_anycast_and_override_rules():
+    rules, bad = georules.parse("203.0.113.7 = 39.04, -77.49, Ashburn, us\n198.51.100.0/24 = anycast My CDN  # edge\n"
+                                "1.0.0.0/24 = geoip\n\nnot a rule\n10.0.0.1 = 95, 0\n")
+    assert bad == ["not a rule", "10.0.0.1 = 95, 0"]
+    assert rules[0] == {"cidr": "203.0.113.7/32", "kind": "place", "lat": 39.04, "lon": -77.49, "city": "Ashburn", "country": "US"}
+    assert georules.parse(georules.text(rules))[0] == rules
+    c = georules.classify
+    assert c("1.1.1.1", []) == {"kind": "anycast", "name": "Cloudflare"}
+    assert c("8.8.8.8", [])["name"] == "Google Public DNS" and c("2620:fe::fe", [])["name"] == "Quad9"
+    assert c("8.8.9.9", []) is None and c("165.225.80.10", [], 22616) is None   # regular Zscaler edges are unicast
+    assert c("185.46.212.88", [])["name"].startswith("Zscaler")
+    assert c("104.21.3.4", rules)["kind"] == "anycast" and c("172.69.1.1", [], 13335)["name"] == "Cloudflare"
+    assert c("1.0.0.1", rules) is None                                         # = geoip turns the built-in off
+    assert c("198.51.100.9", rules) == {"kind": "anycast", "name": "My CDN"}
+    assert c("203.0.113.7", rules)["place"]["city"] == "Ashburn" and c("203.0.113.8", rules) is None
+    assert c("1.1.1.1", [{"cidr": "1.1.1.1/32", "kind": "place", "lat": 41.9, "lon": -87.6, "city": "Chicago", "country": "US"}])["kind"] == "place"
+
+
+def test_locate_path_anycast_and_overrides():
+    hops = [{"ip": "192.168.1.1"}, {"ip": "62.115.44.9"}, {"ip": "203.0.113.7"}, {"ip": "1.1.1.1"}]
+    geo = {"62.115.44.9": {"city": "Ashburn", "country": "US", "lat": 39.0, "lon": -77.5, "src": "file"},
+           "1.1.1.1": {"city": "Brisbane", "country": "AU", "lat": -27.5, "lon": 153.0, "src": "file"},
+           "203.0.113.7": {"city": "Tokyo", "country": "JP", "lat": 35.7, "lon": 139.7, "src": "file"}}
+    rules = {"1.1.1.1": {"kind": "anycast", "name": "Cloudflare"},
+             "203.0.113.7": {"kind": "place", "place": {"city": "Newark", "region": None, "country": "US", "lat": 40.7, "lon": -74.2}}}
+    chi = {"city": "Chicago", "country": "US", "lat": 41.9, "lon": -87.6}
+    got = pathmap.locate_path(hops, geo, chi, rules)
+    assert [p["city"] for p, _ in got] == ["Chicago", "Ashburn", "Newark", "Newark"]
+    assert [how for _, how in got] == ["poller", "geo-file", "override", "anycast"]
+    only_anycast = pathmap.locate_path([{"ip": "192.168.1.1"}, {"ip": "1.1.1.1"}], geo, chi, rules)
+    assert only_anycast[1] == (chi, "anycast")                                  # never Brisbane
+    unplaced = pathmap.locate_path([{"ip": "1.1.1.1"}, {"ip": "62.115.44.9"}], geo, None, rules)
+    assert unplaced[0][0]["city"] == "Ashburn" and unplaced[0][1] == "anycast"
+
+
 def _hop(n, ip, avg, loss=0.0):
     return {"n": n, "ip": ip, "loss": loss if ip else 100.0, "sent": 10, "last": avg, "avg": avg, "best": avg, "worst": avg,
             "stdev": 0.4 if ip else None, "jitter": 0.3 if ip else None}
@@ -152,7 +187,9 @@ def test_map_data_and_pages(logged_in, app, monkeypatch):
     cf = by["5:1"]
     assert cf["status"] == "up" and cf["avg"] == 18.8
     assert [h["place"]["city"] if h["place"] else None for h in cf["hops"]] == ["Chicago", "Chicago", "Ashburn", "Ashburn"]
-    assert [h["how"] for h in cf["hops"]] == ["poller", "poller", "geo-online", "geo-online"]
+    assert [h["how"] for h in cf["hops"]] == ["poller", "poller", "geo-online", "anycast"]   # 1.1.1.1 sits with hop 3
+    assert cf["hops"][3]["anycast"]["name"] == "Cloudflare" and cf["hops"][3]["anycast"]["registered"]["city"] == "Ashburn"
+    assert cf["hops"][2]["anycast"] is None
     assert cf["hops"][2]["net"] == {"key": "AS1299", "asn": 1299, "name": "Arelion Sweden AB", "prefix": None}
     assert cf["hops"][2]["health"] == "limited" and cf["hops"][1]["health"] == "none"
     assert by["5:2"]["hops"] == [] and by["5:2"]["status"] == "unknown"
@@ -187,3 +224,11 @@ def test_geoip_settings(logged_in, app, tmp_path):
         assert not geoip.online_enabled(s) and get_setting(s, geoip.AUTO_SETTING) == "on"
     logged_in.post("/settings/geoip/remove", follow_redirects=False)
     assert not geoip.file_path(lw.config).exists()
+    assert 'id="geo_rules"' in logged_in.get("/settings").text
+    logged_in.post("/settings/geoip/rules", data={"rules": "garbage line"}, follow_redirects=False)
+    with lw.db.session() as s:
+        assert georules.load(s) == []
+    logged_in.post("/settings/geoip/rules", data={"rules": "1.1.1.1 = 41.88, -87.63, Chicago, US"}, follow_redirects=False)
+    with lw.db.session() as s:
+        assert georules.load(s)[0]["city"] == "Chicago"
+    assert "1.1.1.1/32 = 41.88, -87.63, Chicago, US" in logged_in.get("/settings").text

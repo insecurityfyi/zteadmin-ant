@@ -56,7 +56,10 @@
     <form method="post" action="/settings/geoip" class="stack">
       <label class="chk"><input type="checkbox" name="auto" value="on" {% if geo.auto %}checked{% endif %}> Refresh a downloaded DB-IP file every month</label>
       <label class="chk"><input type="checkbox" name="online" value="on" {% if geo.online %}checked{% endif %}> Look up addresses the database doesn't have online (RIPEstat, cached for 30 days)</label>
-      <div><button class="btn" type="submit">Save</button></div></form></div>
+      <div><button class="btn" type="submit">Save</button></div></form>
+    <form method="post" action="/settings/geoip/rules" class="stack" style="margin-top:14px">
+      <label class="f">Location overrides<textarea name="rules" id="geo_rules" rows="4" spellcheck="false" class="mono" placeholder="203.0.113.7 = 39.04, -77.49, Ashburn, US&#10;198.51.100.0/24 = anycast My CDN&#10;1.1.1.0/24 = geoip">{{ geo_rules }}</textarea><small>One rule per line, the most specific range wins. <code>IP or CIDR = lat, lon, city, country</code> pins an address (a hop or a poller) to a place. <code>= anycast</code> draws a range at the hop before it, the way Cloudflare, Google DNS, Quad9, Umbrella and Zscaler global ZEN addresses already are: geo-IP only knows where an anycast block is registered (1.1.1.1 shows as Australia), not which site answered. <code>= geoip</code> turns that off for a range.</small></label>
+      <div><button class="btn" type="submit">Save overrides</button></div></form></div>
 
   <div class="p c7" id="transports"><div class="ph"><h2>Where alerts are sent</h2></div>
     {% if transports %}<div class="scroll"><table><thead><tr><th>Name</th><th>Type</th><th>Minimum severity</th><th>Last result</th><th></th></tr></thead><tbody>
