@@ -484,3 +484,29 @@ body > .copyright{margin:0;padding:4px 12px;font-size:11px;flex:none}
 .pm-st{background:var(--soft);border-radius:7px;padding:5px 8px}.pm-st span{display:block;font-size:11px;color:var(--mute)}.pm-st b{font-size:15px;font-variant-numeric:tabular-nums}
 .pm-note-s{font-size:12.5px;margin:8px 0 0}
 @media (max-width:1100px){.pm{grid-template-columns:1fr}.pm-canvas{height:68vh}}
+
+/* AI assistant */
+.ai-wrap{max-width:920px;margin:16px auto 0;display:flex;flex-direction:column}
+.ai-log{display:flex;flex-direction:column;gap:14px;min-height:240px}
+.ai-examples{display:flex;flex-wrap:wrap;gap:8px}
+.ai-msg{border-radius:12px;padding:12px 16px;max-width:100%;overflow-wrap:anywhere;line-height:1.55}
+.ai-msg.q{align-self:flex-end;background:color-mix(in srgb,var(--accent) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));max-width:80%;white-space:pre-wrap}
+.ai-msg.a{align-self:stretch;background:var(--panel);border:1px solid var(--line)}
+.ai-msg.a.err{border-color:var(--down);color:var(--down)}
+.ai-msg.a p{margin:0 0 8px}.ai-msg.a p:last-child{margin-bottom:0}
+.ai-msg.a ul,.ai-msg.a ol{margin:4px 0 8px;padding-left:22px}
+.ai-msg.a code{font:12.5px var(--mono);background:var(--soft);padding:1px 4px;border-radius:4px}
+.ai-msg.a pre{font:12.5px/1.5 var(--mono);background:var(--soft);padding:10px;border-radius:8px;overflow-x:auto;white-space:pre}
+.ai-msg.a h3,.ai-msg.a h4{margin:10px 0 6px;font-size:15px}
+.ai-msg.a table{margin:6px 0;font-size:13px}
+.ai-steps{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;font-size:12px;color:var(--mute)}
+.ai-steps .tag{font-size:11px}
+.ai-meta{margin-top:8px;font-size:12px;color:var(--mute)}
+.ai-dots::after{content:"…";display:inline-block;animation:aiblink 1.2s steps(4) infinite;width:1.2em;overflow:hidden;vertical-align:bottom}
+@keyframes aiblink{0%{width:0}100%{width:1.2em}}
+.ai-form{position:sticky;bottom:0;display:flex;gap:8px;align-items:flex-end;margin-top:16px;padding:10px 0;background:var(--bg)}
+.ai-form textarea{flex:1;resize:vertical;min-height:44px;max-height:240px;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.ai-logq pre{white-space:pre-wrap;font:12.5px/1.5 var(--mono);background:var(--soft);padding:8px 10px;border-radius:6px;margin:4px 0 8px;max-height:360px;overflow:auto}
+.ai-logq .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin-top:6px}
+.ai-logq ol{margin:4px 0 8px;padding-left:20px;font-size:12.5px}
+@media (max-width:640px){.ai-msg.q{max-width:92%}}

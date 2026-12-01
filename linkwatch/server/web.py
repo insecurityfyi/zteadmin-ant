@@ -60,7 +60,7 @@ SECTIONS = {"dashboard": "overview", "eventlog": "overview", "devices": "devices
             "integrations": "integrations", "integration": "integrations", "unifi": "integrations", "wireless": "wireless",
             "hypervisors": "hypervisors", "hv": "hypervisors", "nas": "nas",
             "pollers": "admin", "settings": "admin", "admin": "admin", "account": "admin", "oids": "health", "oid": "health",
-            "mib": "health", "logs": "logs"}
+            "mib": "health", "logs": "logs", "assistant": "assistant"}
 
 
 def render(request: Request, name: str, ctx: dict[str, Any] | None = None, status_code: int = 200) -> HTMLResponse:
@@ -77,6 +77,9 @@ def render(request: Request, name: str, ctx: dict[str, Any] | None = None, statu
         ctx["pollers_total"] = s.scalar(select(func.count(Poller.id)).where(Poller.revoked.is_(False))) or 0
         ctx["nav_integrations"] = s.execute(select(Integration.id, Integration.name, Integration.kind, Integration.status,
                                                    Integration.enabled).order_by(Integration.name)).all()
+        from .assistant import Settings as AssistantSettings
+        ai = AssistantSettings.load(s, st(request).vault)
+        ctx["nav_ai"] = ai.ready and ai.allowed(getattr(request.state, "user", None))
     ctx["pollers_connected"] = len(st(request).hub.conns)
     ctx["me"] = getattr(request.state, "user", None)
     return st(request).templates.TemplateResponse(request, name, ctx, status_code=status_code)
