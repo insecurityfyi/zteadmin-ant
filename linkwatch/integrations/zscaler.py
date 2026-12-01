@@ -303,6 +303,9 @@ class AITelemetry:
 
 
 PRODUCTS = ("zia", "zpa", "zdx", "zcc", "devgroups", "ztb", "ai")
+PRODUCT_LABELS = {"zia": "ZIA locations and tunnels", "zpa": "ZPA App Connectors", "zdx": "ZDX application scores",
+                  "zcc": "Client Connector devices", "devgroups": "ZIA device groups", "ztb": "Zero Trust Branch sites",
+                  "ai": "Generative AI usage and policy"}
 
 
 class Zscaler(AIControl, AITelemetry, Integration):
@@ -354,6 +357,7 @@ class Zscaler(AIControl, AITelemetry, Integration):
 
     def _optional(self, label: str, fn):
         """Extra detail that some tenants or licences don't have: a failure is noted on the page, not an error."""
+        self.progress(detail=label)
         try:
             return fn()
         except Exception as exc:  # noqa: BLE001 - any failure here only hides one panel
@@ -399,6 +403,7 @@ class Zscaler(AIControl, AITelemetry, Integration):
                     wait = float(resp.headers.get("Retry-After", 2 ** attempt))
                 except ValueError:
                     wait = 2.0
+                self.progress(detail=f"Zscaler rate limit, retrying in {min(max(wait, 0.5), 30):.0f} s")
                 self._sleep(min(max(wait, 0.5), 30))
                 continue
             if resp.status_code == 401 and not reauthed:
@@ -450,9 +455,9 @@ class Zscaler(AIControl, AITelemetry, Integration):
         self.errors = []
         self.data = {"type": "zscaler", "products": {}, "unavailable": []}
         self._zcc_raw = []
-        for product in PRODUCTS:
-            if not self._enabled(product):
-                continue
+        todo = [p for p in PRODUCTS if self._enabled(p)]
+        for n, product in enumerate(todo):
+            self.progress(PRODUCT_LABELS[product], done=n, total=len(todo))
             try:
                 got = getattr(self, f"_collect_{product}")()
                 records.extend(got)
@@ -509,6 +514,7 @@ class Zscaler(AIControl, AITelemetry, Integration):
             items.extend(chunk)
             if len(chunk) < page_size:
                 break
+            self.progress(detail=f"{len(items):,} read so far")
         return items
 
     def _collect_zpa(self) -> list[Record]:
@@ -523,6 +529,8 @@ class Zscaler(AIControl, AITelemetry, Integration):
         while page <= pages and page <= 50:
             body = self.api(path, {"page": page, "pagesize": 500}) or {}
             pages = int(body.get("totalPages") or 1)
+            if pages > 1:
+                self.progress(detail=f"page {page} of {pages}")
             for c in body.get("list", []):
                 healthy = c.get("controlChannelStatus") == "ZPN_STATUS_AUTHENTICATED"
                 connectors.append({"id": c.get("id"), "name": c.get("name"), "group": c.get("appConnectorGroupName"),
@@ -575,6 +583,7 @@ class Zscaler(AIControl, AITelemetry, Integration):
             devices.extend(chunk)
             if len(chunk) < 5000:
                 break
+            self.progress(detail=f"{len(devices):,} devices so far")
         self._zcc_raw = devices
         versions = Counter(str(d.get("agentVersion") or "unknown") for d in devices)
         oses = Counter(str(d.get("osVersion") or d.get("type") or "unknown").split(" ")[0] for d in devices)
@@ -601,6 +610,7 @@ class Zscaler(AIControl, AITelemetry, Integration):
         on group type and OS (a group with OS ``ANY`` takes every OS), and marked as inferred.
         """
         groups = self.api("/zia/api/v1/deviceGroups", {"includeDeviceInfo": "true", "includePseudoGroups": "true"}) or []
+        self.progress(detail=f"{len(groups)} groups, reading devices")
         devices = self._zia_paged("/zia/api/v1/deviceGroups/devices", page_size=1000)
         zcc = {}
         for d in getattr(self, "_zcc_raw", None) or []:

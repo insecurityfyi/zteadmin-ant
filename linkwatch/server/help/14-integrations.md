@@ -70,6 +70,15 @@ state), how ZIA's AI & ML rules treat each app, and which DLP rules cover AI. Us
 24 to 48 hours behind, so it covers the 7 days ending yesterday. With control actions allowed, admins can change AI &
 ML rules and app sanctioning, activate ZIA changes, and manage AI Guard objects.
 
+### Sync progress
+
+While a cloud integration syncs, its page shows a progress bar: the step it is on (for Zscaler, each product such as
+ZIA, Client Connector or device groups), how many steps are done, a detail such as how many devices have been read so
+far or a Zscaler rate-limit wait, and the time so far. **Sync now** runs in the background, so you can stay on the page
+or leave it; the page reloads with the new data when the sync finishes, and afterwards shows how long the last sync
+took, step by step. Scheduled syncs show the same bar, and the Integrations list says which integrations are syncing.
+Integrations that run on a poller don't report progress.
+
 ### Zscaler Device groups tab
 
 Neither the ZIA nor the Client Connector portal lists which devices are in which device group. The **Device groups**
