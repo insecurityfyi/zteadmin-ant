@@ -43,6 +43,21 @@
       <label class="chk"><input type="checkbox" name="lookup" value="on" {% if isp_lookup %}checked{% endif %}> Look up public WAN addresses online (RDAP, cached for a week)</label>
       <div><button class="btn" type="submit">Save</button></div></form></div>
 
+  <div class="p c5" id="geoip"><div class="ph"><h2>Geo-IP</h2><a class="sub" href="/probes/map?view=geo">Path map</a></div>
+    <p class="help" style="margin-top:0">Places each path hop in a city for the geographic <a href="/probes/map?view=geo">path map</a>. A city database on this server is used first; addresses it doesn't have can be looked up online.</p>
+    {% if not geo.supported %}<div class="flash warn">This server image is missing the <code>maxminddb</code> package, so only online lookups work. Update VisCon1.</div>{% endif %}
+    <dl class="kv" style="margin-bottom:12px"><dt>City database</dt><dd>{% if geo.readable %}<b>{{ geo.info.name or geo.type }}</b> · {{ geo.type }} · built {{ geo.built_on }} · {{ (geo.size / 1048576)|round(0)|int }} MB{% if geo.saved_on %} · installed {{ geo.saved_on }}{% endif %}{% elif geo.present %}<span class="bad">{{ geo.path }} can't be read</span>{% else %}<span class="dim">None yet</span>{% endif %}</dd></dl>
+    <div class="actions" style="justify-content:flex-start;flex-wrap:wrap;margin-bottom:12px">
+      <form class="inline" method="post" action="/settings/geoip/download"><button class="btn{{ ' pri' if not geo.readable }}" type="submit">{{ 'Update' if geo.info.source == 'dbip' else 'Download' }} DB-IP City Lite</button></form>
+      <form class="inline" method="post" action="/settings/geoip/upload" enctype="multipart/form-data" style="display:inline-flex;gap:6px;align-items:center"><input type="file" name="file" accept=".mmdb,.gz,.mmdb.gz" required aria-label="City database file" style="max-width:220px"><button class="btn" type="submit">Upload</button></form>
+      {% if geo.present %}<form class="inline" method="post" action="/settings/geoip/remove"><button class="btn danger" type="submit">Remove</button></form>{% endif %}
+    </div>
+    <p class="help">DB-IP's free <i>IP to City Lite</i> file (about 130 MB, updated monthly, <a href="https://db-ip.com" rel="noopener">CC BY 4.0</a>) downloads straight to the server. Or upload any MaxMind DB city file (<code>.mmdb</code> or <code>.mmdb.gz</code>), such as MaxMind GeoLite2 City.</p>
+    <form method="post" action="/settings/geoip" class="stack">
+      <label class="chk"><input type="checkbox" name="auto" value="on" {% if geo.auto %}checked{% endif %}> Refresh a downloaded DB-IP file every month</label>
+      <label class="chk"><input type="checkbox" name="online" value="on" {% if geo.online %}checked{% endif %}> Look up addresses the database doesn't have online (RIPEstat, cached for 30 days)</label>
+      <div><button class="btn" type="submit">Save</button></div></form></div>
+
   <div class="p c7" id="transports"><div class="ph"><h2>Where alerts are sent</h2></div>
     {% if transports %}<div class="scroll"><table><thead><tr><th>Name</th><th>Type</th><th>Minimum severity</th><th>Last result</th><th></th></tr></thead><tbody>
     {% for t in transports %}<tr><td><b>{{ t.name }}</b></td><td>{{ transport_kinds[t.kind][0] }}</td><td>{{ {'crit':'Critical','warn':'Warning','info':'Info'}[t.min_severity] }}</td><td class="dim">{{ t.last_result or '–' }}</td>

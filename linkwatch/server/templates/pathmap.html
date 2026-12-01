@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Path map{% endblock %}
+{% block content %}
+<div class="head"><div><div class="crumb"><a href="/probes">Path probes</a></div><h1>Path map</h1>
+  <p>The latest run of every path probe, hop by hop, on one page. <b>Topology</b> stacks each poller's paths into one tree, with hops that paths share drawn once; <b>Geographic</b> places each hop in the city its address is registered to. Click a hop or a probe for its details.</p></div>
+  <form class="filters" method="get" id="pm-filters">
+    <div class="ranges" role="group" aria-label="View"><button class="fbtn" type="button" data-pm-view="topo" aria-pressed="true">Topology</button><button class="fbtn" type="button" data-pm-view="geo" aria-pressed="false">Geographic</button></div>
+    <select name="poller" aria-label="Poller" onchange="this.form.submit()" style="width:auto"><option value="0">All pollers</option>{% for i, n in pollers %}<option value="{{ i }}" {% if i == poller %}selected{% endif %}>{{ n }}</option>{% endfor %}</select>
+  </form></div>
+{% if count %}
+<div class="pm" id="pathmap" data-src="/ui/pathmap?poller={{ poller }}" data-world="/static/world.json?v={{ asset_version }}">
+  <div class="pm-map">
+    <div class="pm-canvas" id="pm-canvas"><svg id="pm-svg" role="img" aria-label="Path map"></svg><div class="pm-tip" id="pm-tip" hidden></div></div>
+    <div class="pm-bar"><span id="pm-stamp" class="pm-stamp">Loading…</span><span class="sp"></span>
+      <span id="pm-geo-tools" hidden><button class="btn sm" type="button" id="pm-fit-sel" title="Zoom to the selected path">Selected path</button> <button class="btn sm" type="button" id="pm-fit">Fit</button> <button class="btn sm" type="button" id="pm-in" aria-label="Zoom in">+</button> <button class="btn sm" type="button" id="pm-out" aria-label="Zoom out">−</button></span></div>
+    <div class="pm-legend" id="pm-legend"></div>
+    <div class="pm-note" id="pm-note" hidden></div>
+  </div>
+  <div class="pm-side">
+    <div class="p"><div class="ph"><h2>Probes</h2></div><div id="pm-list"><p class="dim">Loading…</p></div></div>
+    <div class="p" id="pm-hops" hidden></div>
+    <div class="p" id="pm-hop" hidden></div>
+  </div>
+</div>
+<script src="/static/pathmap.js?v={{ asset_version }}" defer></script>
+{% else %}
+<div class="p empty-state"><h2>No path probes yet</h2><p>Add a path probe and its hops appear here once a poller has run it.</p>
+  {% if me and me.role == 'admin' %}<p><a class="btn pri" href="/probes/new">New probe</a></p>{% endif %}</div>
+{% endif %}
+{% endblock %}

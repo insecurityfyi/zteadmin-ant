@@ -283,26 +283,35 @@ def prune(s: Session) -> None:
 PALETTE = [212, 160, 32, 280, 350, 190, 100, 250]
 
 
+def hop_health(hops: list[dict], i: int) -> str:
+    """ok | limited (loss at this hop only: the router rate-limits replies) | warn | bad (loss that reaches the target) | none."""
+    h, final_loss = hops[i], hops[-1]["loss"] if hops else 0
+    if not h["ip"]:
+        return "none"
+    if h["loss"] > 0 and final_loss > 0 and i == len(hops) - 1:
+        return "bad"
+    if h["loss"] > 0 and final_loss > 0:
+        return "bad" if h["loss"] >= final_loss * 0.5 else "warn"
+    if h["loss"] > 0:
+        return "limited"
+    return "ok"
+
+
+def hop_delta(hops: list[dict], i: int) -> float | None:
+    """Latency this hop adds over the last hop before it that answered."""
+    h = hops[i]
+    prev = next((x for x in reversed(hops[:i]) if x["avg"] is not None), None)
+    return (h["avg"] - prev["avg"]) if h["avg"] is not None and prev else None
+
+
 def diagram(hops: list[dict], cache: dict[str, AsnInfo], source: str, target: str, findings: list[dict] | None = None) -> dict[str, Any]:
     """Layout for the hop-by-hop SVG: nodes left to right, with a band behind each run of hops in the same network,
     and a tube along the links where an overlay (tunnel) was found."""
     step, pad = 150, 80
-    final_loss = hops[-1]["loss"] if hops else 0
     nodes = [{"x": pad, "kind": "source", "label": source, "sub": "Poller", "health": "ok"}]
     for i, h in enumerate(hops):
         net = network_of(h["ip"], cache)
-        if not h["ip"]:
-            health = "none"
-        elif h["loss"] > 0 and final_loss > 0 and i == len(hops) - 1:
-            health = "bad"
-        elif h["loss"] > 0 and final_loss > 0:
-            health = "bad" if h["loss"] >= final_loss * 0.5 else "warn"
-        elif h["loss"] > 0:
-            health = "limited"       # loss here only: the router rate-limits replies, traffic is fine
-        else:
-            health = "ok"
-        prev = next((x for x in reversed(hops[:i]) if x["avg"] is not None), None)
-        delta = (h["avg"] - prev["avg"]) if h["avg"] is not None and prev else None
+        health, delta = hop_health(hops, i), hop_delta(hops, i)
         nodes.append({"x": pad + (i + 1) * step, "kind": "target" if i == len(hops) - 1 else "hop", "hop": h, "net": net,
                       "health": health, "delta": delta, "label": h["ip"] or "* * *"})
     keys = [n["net"]["key"] if n.get("net") else None for n in nodes]

@@ -39,6 +39,23 @@ The first result arrives within a minute. **Run now** on the probe page asks the
 
 With more than one poller, a tab for each poller shows its own path.
 
+## Path map
+
+**Path probes > Path map** (`/probes/map`) shows the latest run of every probe from every poller on one page, filtered by poller if you like, and refreshes every minute.
+
+- **Topology** (default): one tree per poller. Hops that several paths share (your gateway, your ISP's first routers) are drawn once with a badge for the number of paths, and the paths branch where they part. Network bands, loss colours and tunnel labels match the probe page.
+- **Geographic**: hops on a world map, in the city their address is registered to. Scroll to zoom, drag to pan, **Fit** to reset. Cities too close to show separately at the current zoom are one bubble with a hop count (click to zoom in); with room, a city opens into its separate hops. Paths are coloured by poller; the selected one is bright, with `+N ms` on long links and tunnels dashed.
+- The side panel lists the probes, the selected path's hops and the selected hop's loss, sent, last, avg, best, worst, StDev and jitter, its location and how it was placed, and the other paths through it.
+
+### Geo-IP
+
+Public hops are placed with, in order:
+
+1. a **city database** on the server (MaxMind DB format) under **Settings > Geo-IP**: **Download DB-IP City Lite** fetches DB-IP's free monthly file (about 130 MB, CC BY 4.0) and refreshes it monthly; **Upload** takes any `.mmdb` or `.mmdb.gz` city file, such as MaxMind GeoLite2 City. It lives in `LW_GEOIP_DIR` (`/var/lib/linkwatch/geoip`, the `linkwatch-geoip` volume, in the container);
+2. an **online lookup** of addresses the file doesn't have, with RIPEstat's `maxmind-geo-lite` data call, cached for 30 days. Turn it off under **Settings > Geo-IP**. Like the AS lookups, only public hop addresses are sent.
+
+Private, CGNAT and silent hops sit with the hop before them, or with the poller for the first hops. A poller is placed by the public address it connects from (if that can't be placed either, by its first placed hop).
+
 ## Alerts
 
 There are three built-in rules under **Alerts > Built-in rules**. You can change their thresholds, run counts and severity, or turn them off.

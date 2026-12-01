@@ -24,6 +24,7 @@ Everyone has **Your account** in the user menu:
 | Polling | **Poll every (seconds)**. 300 seconds suits about 150 devices on one poller. Graph history is kept at full detail for 7 days, then as hourly averages for a year. |
 | Poller names | A base name for newly enrolled pollers. See [Pollers](pollers.md#poller-names). |
 | Internet providers | IP ranges with ISP names, one `CIDR = ISP name` per line, and whether to look up public WAN addresses online. Used by the network map and by speed test provider labels. |
+| Geo-IP | The city database the geographic [path map](path-probes.md#path-map) places hops with: download DB-IP City Lite (refreshed monthly) or upload a MaxMind DB city file, and whether to look up addresses the file doesn't have online. |
 | Where alerts are sent | Email, Teams, Slack and webhook targets. See [Alerts and notifications](alerts.md#where-alerts-are-sent-admins). |
 | REST API keys | Read-only or read-write keys for `/api/v1`. The reference is at `/api/docs`. |
 

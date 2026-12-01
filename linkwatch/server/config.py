@@ -16,6 +16,7 @@ class Config:
     hourly_days: int
     background: bool = True    # run sync/rollup loops (off in tests)
     nss_dir: str = ""          # Zscaler Cloud NSS log segments; empty: next to a SQLite database, else ./data/nss
+    geoip_dir: str = ""        # city database for the path map (geoip.py); empty: next to a SQLite database, else ./data/geoip
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -33,4 +34,5 @@ class Config:
             raw_days=max(1, int(os.environ.get("LW_RAW_DAYS", "7"))),
             hourly_days=max(7, int(os.environ.get("LW_HOURLY_DAYS", "365"))),
             nss_dir=os.environ.get("LW_NSS_DIR", ""),
+            geoip_dir=os.environ.get("LW_GEOIP_DIR", ""),
         )

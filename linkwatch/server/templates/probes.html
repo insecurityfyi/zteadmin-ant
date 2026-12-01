@@ -3,7 +3,7 @@
 {% block content %}
 {% set admin = me and me.role == 'admin' %}
 <div class="head"><div><h1>Path probes</h1><p>Your pollers trace the route to each target, hop by hop, with loss, latency and jitter at every hop and the network (AS) and provider each hop belongs to.</p></div>
-  {% if admin %}<div class="actions"><a class="btn pri" href="/probes/new">New probe</a></div>{% endif %}</div>
+  <div class="actions">{% if rows %}<a class="btn" href="/probes/map">Path map</a>{% endif %}{% if admin %}<a class="btn pri" href="/probes/new">New probe</a>{% endif %}</div></div>
 {% if rows %}
 <div class="p"><div class="scroll"><table class="probes"><thead><tr><th>Probe</th><th>Target</th><th>From</th><th class="n">Loss</th><th class="n">Latency</th><th class="n">Jitter</th><th class="n">Hops</th><th>Networks crossed</th><th>Last run</th></tr></thead><tbody>
 {% for row in rows %}{% set p = row.p %}
