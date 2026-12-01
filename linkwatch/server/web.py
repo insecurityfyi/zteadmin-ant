@@ -60,7 +60,7 @@ SECTIONS = {"dashboard": "overview", "eventlog": "overview", "devices": "devices
             "integrations": "integrations", "integration": "integrations", "unifi": "integrations", "wireless": "wireless",
             "hypervisors": "hypervisors", "hv": "hypervisors", "nas": "nas",
             "pollers": "admin", "settings": "admin", "admin": "admin", "account": "admin", "oids": "health", "oid": "health",
-            "mib": "health", "logs": "logs"}
+            "mib": "health", "logs": "logs", "assistant": "assistant"}
 
 
 def render(request: Request, name: str, ctx: dict[str, Any] | None = None, status_code: int = 200) -> HTMLResponse:
@@ -77,6 +77,9 @@ def render(request: Request, name: str, ctx: dict[str, Any] | None = None, statu
         ctx["pollers_total"] = s.scalar(select(func.count(Poller.id)).where(Poller.revoked.is_(False))) or 0
         ctx["nav_integrations"] = s.execute(select(Integration.id, Integration.name, Integration.kind, Integration.status,
                                                    Integration.enabled).order_by(Integration.name)).all()
+        from .assistant import Settings as AssistantSettings
+        ai = AssistantSettings.load(s, st(request).vault)
+        ctx["nav_ai"] = ai.ready and ai.allowed(getattr(request.state, "user", None))
     ctx["pollers_connected"] = len(st(request).hub.conns)
     ctx["me"] = getattr(request.state, "user", None)
     return st(request).templates.TemplateResponse(request, name, ctx, status_code=status_code)
@@ -1167,7 +1170,10 @@ def settings(request: Request):
         next_name = poller_cmds.next_poller_name(s, base_name) if base_name else None
         isp_ranges, isp_lookup = isp.ranges_text(isp.ranges(s)), isp.lookup_enabled(s)
         geo = geoip.file_status(s, st(request).config)
+        from .assistant import Settings as AssistantSettings
+        ai = AssistantSettings.load(s, st(request).vault)
     return render(request, "settings.html", {
+        "ai": ai, "ai_key": mask(ai.api_key), "ai_models": request.session.get("assistant_models") or [],
         "isp_ranges": isp_ranges, "isp_lookup": isp_lookup, "geo": geo,
         "profiles": profiles, "usage": usage, "transports": transports, "keys": keys, "interval": interval,
         "base_name": base_name, "next_name": next_name,

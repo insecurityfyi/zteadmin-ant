@@ -158,6 +158,8 @@ def prune_audit(app_state) -> None:
     with app_state.db.session() as s:
         s.execute(delete(AuditEvent).where(AuditEvent.at < utcnow() - timedelta(days=365)))
         s.execute(delete(Event).where(Event.at < utcnow() - timedelta(days=180)))
+        from .assistant import Settings as AssistantSettings, prune as prune_assistant
+        prune_assistant(s, AssistantSettings.load(s, app_state.vault).log_days)
 
 
 async def background(app_state) -> None:

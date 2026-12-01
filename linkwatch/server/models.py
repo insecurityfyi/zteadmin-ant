@@ -634,3 +634,28 @@ class NssToken(Base):
     last_used: Mapped[datetime | None] = mapped_column(DateTime)
     last_ip: Mapped[str | None] = mapped_column(String(64))
     events: Mapped[int | None] = mapped_column(BigInteger, default=0)  # records accepted with this token
+
+
+class AssistantQuery(Base):
+    """One question asked of the AI assistant and how it was answered: the question log (see assistant.py).
+
+    The question and answer are stored after secret redaction, exactly as they went to and came from the model.
+    ``tools`` lists every read-only lookup the model made: [{name, args, ms, chars, error}]."""
+    __tablename__ = "assistant_queries"
+    __table_args__ = (Index("ix_assistant_conv", "conversation", "at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conversation: Mapped[str] = mapped_column(String(36))
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    username: Mapped[str | None] = mapped_column(String(64))
+    ip: Mapped[str | None] = mapped_column(String(64))
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(10), default="running")   # running | ok | error
+    error: Mapped[str | None] = mapped_column(String(500))
+    model: Mapped[str | None] = mapped_column(String(120))
+    endpoint: Mapped[str | None] = mapped_column(String(255))           # host only, never the key
+    tools: Mapped[list | None] = mapped_column(JSON)
+    redactions: Mapped[int | None] = mapped_column(Integer)             # secrets removed before anything left VisCon1
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer)
