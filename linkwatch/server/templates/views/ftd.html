@@ -1,0 +1,66 @@
+{% from "_iv.html" import chart, legend, meter, dot, filter_box %}
+{% set fdevs = data.devices or [] %}
+{% set multi = fdevs|length > 1 %}
+{% set tun = data.tunnels or [] %}
+{% set has = {} %}{% for d in fdevs %}{% if d.cpu is not none or d.mem is not none %}{% set _ = has.update({'load': true}) %}{% endif %}{% if d.conns is not none %}{% set _ = has.update({'conns': true}) %}{% endif %}{% endfor %}
+{% set fw_by_ext = {} %}{% for d in devices if d.type == 'Firewall' %}{% set _ = fw_by_ext.update({d.external_id: d}) %}{% endfor %}
+{% set bad_ha = (data.ha or [])|selectattr('healthy', 'false')|list + fdevs|selectattr('ha')|map(attribute='ha')|selectattr('enabled')|selectattr('healthy', 'false')|list %}
+{% set mgr = {'fdm': 'FDM', 'fmc': 'FMC', 'cdfmc': 'cdFMC'}.get(data.mode, 'FTD') %}
+<div class="kpis">
+  {% if multi %}
+  {% set unhealthy = fdevs|selectattr('health', 'in', ['red', 'yellow'])|list %}
+  <div class="kpi"><span>Firewalls</span><b class="{{ 'bad' if unhealthy else '' }}">{{ fdevs|length }}</b><em>{{ (unhealthy|length ~ ' with health alerts') if unhealthy else 'managed by ' ~ mgr }}</em></div>
+  {% else %}{% set d0 = fdevs[0] if fdevs else {} %}
+  <div class="kpi"><span>CPU</span><b>{{ d0.cpu|pct if d0.cpu is not none else '–' }}</b><em>{% if d0.mem is not none %}memory {{ d0.mem|pct }}{% else %}{{ 'add SNMP for CPU and memory' if data.mode != 'fdm' else '&nbsp;'|safe }}{% endif %}</em></div>
+  {% endif %}
+  <div class="kpi"><span>Connections</span><b>{% if has.conns %}{{ fdevs|map(attribute='conns')|select('number')|sum|num }}{% else %}–{% endif %}</b><em>{{ 'now' if has.conns else ('FDM only; add SNMP' if data.mode != 'fdm' else 'not reported') }}</em></div>
+  <div class="kpi"><span>Site-to-site tunnels up</span><b class="{{ 'bad' if tun and tun|selectattr('up')|list|length < tun|length else '' }}">{{ tun|selectattr('up')|list|length }} / {{ tun|length }}</b><em>&nbsp;</em></div>
+  <div class="kpi"><span>Remote access users</span><b>{{ (data.vpn_users or [])|length if data.vpn_users is defined else '–' }}</b><em>connected now</em></div>
+  <div class="kpi"><span>High availability</span><b class="{{ 'bad' if bad_ha else '' }}" style="font-size:18px">{% if bad_ha %}degraded{% elif data.ha or fdevs|selectattr('ha')|map(attribute='ha')|selectattr('enabled')|list %}healthy{% else %}–{% endif %}</b><em>{{ (data.ha|length ~ ' pair' ~ ('s' if data.ha|length != 1 else '')) if data.ha else 'standalone or not reported' if not bad_ha else '&nbsp;'|safe }}</em></div>
+</div>
+<div class="grid">
+  <div class="p c6"><div class="ph"><h2>Site-to-site tunnels up</h2></div>{{ legend([('Up', 'var(--up)'), ('Total', 'var(--off)')]) }}{{ chart(integ.id, 'tunnels', [{"key":"a","color":"var(--up)"},{"key":"b","color":"var(--off)","area":false}], 'num', 170, 'Tunnels') }}</div>
+  {% if data.vpn_users is defined %}<div class="p c6"><div class="ph"><h2>Remote access users</h2></div>{{ legend([('Connected', 'var(--s1)')]) }}{{ chart(integ.id, 'vpn:users', [{"key":"a","color":"var(--s1)"}], 'num', 170, 'VPN users') }}</div>{% endif %}
+  {% for d in fdevs if d.series %}<div class="p c6"><div class="ph"><h2>{{ d.name ~ ': ' if multi }}CPU, memory and connections</h2></div>{{ legend([('CPU %', 'var(--s1)'), ('Memory %', 'var(--s2)')]) }}{{ chart(integ.id, d.series, [{"key":"a","color":"var(--s1)"},{"key":"b","color":"var(--s2)","area":false}], 'pct', 170, 'Load') }}</div>{% endfor %}
+
+  <div class="p {{ 'c12' if multi else 'c6' }}"><div class="ph"><h2>{{ 'Firewalls' if multi else 'System' }}</h2>{% if data.manager %}<span class="sub">{{ mgr }} {{ data.manager.version or '' }}</span>{% endif %}</div>
+  {% if multi %}
+    <div class="scroll"><table><thead><tr><th></th><th>Firewall</th><th>Model</th><th>Version</th><th>Health</th><th>HA</th><th>Access policy</th><th>Uptime</th></tr></thead><tbody>
+    {% for d in fdevs|sort(attribute='name') %}{% set fw = fw_by_ext.get(d.id) %}<tr><td>{{ dot(true if d.health in ['green','recovered',none] else (false if d.health == 'red' else none)) }}</td><td>{% if fw %}<a href="/devices/{{ fw.id }}"><b>{{ d.name }}</b></a>{% else %}<b>{{ d.name }}</b>{% endif %}<div class="dim mono" style="font-size:12px">{{ d.ip or '' }}</div></td><td>{{ d.model or '' }}</td><td>{{ d.version or '' }}</td><td class="{{ 'bad' if d.health == 'red' else ('wa' if d.health == 'yellow' else '') }}">{{ d.health or '' }}</td><td>{% if d.ha and d.ha.enabled %}<span class="{{ 'bad' if d.ha.healthy == false else '' }}">{{ d.ha.this_state or '?' }}</span>{% if d.ha.other_state %} <span class="dim">/ peer {{ d.ha.other_state }}</span>{% endif %}{% endif %}</td><td class="dim">{{ d.access_policy or '' }}</td><td class="dim">{{ d.uptime or '' }}</td></tr>{% endfor %}</tbody></table></div>
+  {% elif fdevs %}{% set d = fdevs[0] %}{% set fw = fw_by_ext.get(d.id) %}
+    <dl class="kv">{% for k, label in [('name','Host name'),('model','Model'),('serial','Serial'),('version','Software'),('vdb','VDB'),('sru','Intrusion rules (SRU)'),('uptime','Uptime'),('health','FMC health'),('access_policy','Access policy')] if d.get(k) %}<dt>{{ label }}</dt><dd>{{ d.get(k) }}</dd>{% endfor %}
+      {% if d.conns is not none %}<dt>Connections</dt><dd>{{ d.conns|num }}{% if d.conns_max %} <span class="dim">(peak {{ d.conns_max|num }})</span>{% endif %}</dd>{% endif %}
+      {% if d.ha %}<dt>Failover</dt><dd>{% if d.ha.enabled %}<span class="{{ 'bad' if d.ha.healthy == false else '' }}">{{ d.ha.this_role ~ ' ' if d.ha.this_role }}{{ d.ha.this_state or '?' }}</span>, peer {{ d.ha.other_state or '?' }}{% else %}off{% endif %}</dd>{% endif %}
+      {% if fw %}<dt>Data from</dt><dd>{{ mgr }} API{{ ' and SNMP' if fw.source in ('snmp','ping') }}{% if fw.ports %}, <a href="/devices/{{ fw.id }}?tab=ports">{{ fw.ports|length }} interfaces with traffic</a>{% endif %}</dd>{% endif %}</dl>
+    {% if fw and fw.source not in ('snmp','ping') and data.mode != 'fdm' %}<p class="help" style="margin:12px 0 0">FMC can't read CPU, memory or interface traffic from a firewall. <a href="/devices/add-snmp?ids={{ fw.id }}">Add SNMP</a> for them; it stays one device.</p>{% endif %}
+  {% endif %}</div>
+
+  {% if data.ha %}<div class="p c6"><div class="ph"><h2>HA pairs</h2></div>
+    <div class="scroll"><table><thead><tr><th></th><th>Pair</th><th>Primary</th><th>Secondary</th></tr></thead><tbody>
+    {% for p in data.ha %}<tr><td>{{ dot(p.healthy) }}</td><td><b>{{ p.name }}</b></td><td>{{ p.primary }} <span class="dim">{{ p.primary_state or '' }}</span></td><td>{{ p.secondary }} <span class="dim">{{ p.secondary_state or '' }}</span></td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+
+  <div class="p c6"><div class="ph"><h2>Site-to-site tunnels</h2>{% if tun|length > 8 %}{{ filter_box('ftd-tun') }}{% endif %}</div>
+    <div class="scroll" style="max-height:420px;overflow:auto"><table id="ftd-tun"><thead><tr><th></th><th>Tunnel</th><th>Peer</th><th class="n">In</th><th class="n">Out</th></tr></thead><tbody>
+    {% for t in tun|sort(attribute='up') %}<tr data-q="{{ [t.name, t.remote, t.topology, t.device_name]|select|join(' ')|lower }}"><td>{{ dot(t.up if t.state != 'unknown' else none) }}</td><td><b>{{ t.name }}</b>{% if t.topology or (multi and t.device_name) %}<div class="dim" style="font-size:12px">{{ [t.topology, t.device_name if multi]|select|join(' · ') }}</div>{% endif %}</td><td class="mono">{{ t.remote or '' }}{% if t.remote_ip and t.remote_ip != t.remote %} <span class="dim">{{ t.remote_ip }}</span>{% endif %}{% if not t.up and t.message %}<div class="dim" style="font-size:12px;font-family:var(--body)">{{ t.message }}</div>{% endif %}</td><td class="n">{{ t.in_bytes|bytes if t.in_bytes is not none else '' }}</td><td class="n">{{ t.out_bytes|bytes if t.out_bytes is not none else '' }}</td></tr>
+    {% else %}<tr><td colspan="5" class="dim">No site-to-site tunnels.</td></tr>{% endfor %}</tbody></table></div></div>
+
+  {% if data.gateways %}<div class="p c6"><div class="ph"><h2>Default routes</h2></div>
+    <table><thead><tr><th></th>{% if multi %}<th>Firewall</th>{% endif %}<th>Interface</th><th>Gateway</th><th>Source</th></tr></thead><tbody>
+    {% for g in data.gateways %}<tr><td>{{ dot(g.state == 'up') }}</td>{% if multi %}<td>{{ g.device_name }}</td>{% endif %}<td>{{ g.name }}</td><td class="mono">{{ g.gateway }}</td><td class="dim">{{ g.protocol or '' }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+
+  {% if data.interfaces %}<div class="p {{ 'c12' if multi else 'c6' }}"><div class="ph"><h2>Interfaces</h2>{{ filter_box('ftd-if') }}</div>
+    <div class="scroll" style="max-height:460px;overflow:auto"><table id="ftd-if"><thead><tr><th></th>{% if multi %}<th>Firewall</th>{% endif %}<th>Interface</th><th>Name</th><th>Address</th><th>MAC</th><th class="n">VLAN</th><th class="n">In</th><th class="n">Out</th></tr></thead><tbody>
+    {% for i in data.interfaces %}<tr data-q="{{ [i.device_name, i.device, i.nameif, i.ip, i.mac, i.zone, i.description]|select|join(' ')|lower }}"><td>{{ dot(true if i.state == 'up' else (false if i.state == 'down' else none)) }}</td>{% if multi %}<td>{{ i.device_name }}</td>{% endif %}<td class="mono">{{ i.device }}{% if i.tunnel %} <span class="tag">{{ 'VTI' if i.tunnel == 'ipsec' else i.tunnel|upper }}</span>{% endif %}{% if i.state == 'admin down' %} <span class="tag">shut down</span>{% endif %}</td><td>{{ i.nameif or '' }}{% if i.zone %} <span class="dim">{{ i.zone }}</span>{% endif %}{% if i.description %}<div class="dim" style="font-size:12px">{{ i.description }}</div>{% endif %}</td><td class="mono">{{ (i.ip ~ ('/' ~ i.mask if i.mask is not none else '')) if i.ip else (i.method or '') }}{% if i.tunnel_dst %}<div class="dim" style="font-size:12px">to {{ i.tunnel_dst }}</div>{% endif %}</td><td class="mono dim">{{ i.mac or '' }}</td><td class="n">{{ i.vlan or '' }}</td><td class="n">{{ i.in_bytes|bytes if i.in_bytes is not none else '' }}</td><td class="n">{{ i.out_bytes|bytes if i.out_bytes is not none else '' }}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+
+  {% if data.vpn_users %}<div class="p c6"><div class="ph"><h2>Connected remote access users</h2>{{ filter_box('ftd-ra') }}</div>
+    <div class="scroll" style="max-height:420px;overflow:auto"><table id="ftd-ra"><thead><tr><th>User</th><th>From</th><th>Tunnel IP</th>{% if multi %}<th>Firewall</th>{% endif %}<th>Since</th></tr></thead><tbody>
+    {% for u in data.vpn_users %}<tr data-q="{{ [u.user, u.remote, u.tunnel_ip, u.group]|select|join(' ')|lower }}"><td><b>{{ u.user or '?' }}</b>{% if u.group %}<div class="dim" style="font-size:12px">{{ u.group }}</div>{% endif %}</td><td class="mono">{{ u.remote or '' }}</td><td class="mono">{{ u.tunnel_ip or '' }}</td>{% if multi %}<td>{{ u.device_name }}</td>{% endif %}<td class="dim">{{ u.since or '' }}</td></tr>{% endfor %}</tbody></table></div></div>{% endif %}
+
+  {% if data.topologies %}<div class="p c6"><div class="ph"><h2>VPN topologies</h2></div>
+    <table><thead><tr><th>Topology</th><th>Type</th><th>Kind</th><th>IKE</th></tr></thead><tbody>
+    {% for t in data.topologies %}<tr><td><b>{{ t.name }}</b></td><td>{{ (t.type or '')|replace('_', ' ')|lower }}</td><td class="dim">{{ 'route based (VTI)' if t.route_based else 'policy based' }}</td><td class="dim">{{ ['IKEv1' if t.ikev1, 'IKEv2' if t.ikev2]|select|join(', ') }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+
+  {% if data.licenses %}<div class="p c6"><div class="ph"><h2>Smart licences</h2></div>
+    <table><tbody>{% for l in data.licenses %}<tr><td>{{ dot(l.status == 'in compliance') }}</td><td>{{ l.name }}</td><td class="{{ '' if l.status == 'in compliance' else 'bad' }}">{{ l.status }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+</div>
+{% if data.not_offered %}<p class="help">Not offered by this {{ mgr }} version: {{ data.not_offered|join(', ') }}.</p>{% endif %}

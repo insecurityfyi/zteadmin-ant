@@ -5,6 +5,7 @@ from .base import Field, Integration, IntegrationError, Record
 from .cato import Cato
 from .cloudflare import Cloudflare
 from .fortigate import FortiGate
+from .ftd import FTD
 from .meraki import Meraki
 from .netskope import Netskope
 from .panos import PanOS
@@ -20,7 +21,7 @@ from .zscaler import Zscaler
 from .zsai import EndpointAI
 
 REGISTRY: dict[str, type[Integration]] = {
-    cls.kind: cls for cls in (Zscaler, Netskope, Cato, PrismaAccess, Cloudflare, Meraki, PanOS, FortiGate, SonicWall, PfSense, VyOS, UniFi, Proxmox, Synology, Starlink, EndpointAI)
+    cls.kind: cls for cls in (Zscaler, Netskope, Cato, PrismaAccess, Cloudflare, Meraki, PanOS, FortiGate, FTD, SonicWall, PfSense, VyOS, UniFi, Proxmox, Synology, Starlink, EndpointAI)
 }
 
 

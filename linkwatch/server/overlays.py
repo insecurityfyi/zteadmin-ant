@@ -4,7 +4,7 @@ A traceroute can't see into a tunnel: the whole tunnel shows up as one hop, and 
 hidden. So tunnels are found from the clues they leave, each with a confidence:
 
 * **confirmed**: a hop answers from an address on a tunnel interface of a device we poll (pfSense ``ipsec1``,
-  VyOS ``vti0``/``tun0``/``wg0``, Cisco ``Tunnel1``, an OpenVPN ``ovpnc1``...), or inside a ZIA GRE tunnel's
+  VyOS ``vti0``/``tun0``/``wg0``, Cisco ``Tunnel1`` (an FTD VTI is reported as IPsec), an OpenVPN ``ovpnc1``...), or inside a ZIA GRE tunnel's
   internal range, or the poller host itself routes the target out of a tunnel interface.
 * **likely**: the path MTU is cut by an amount that matches a known encapsulation (GRE 24 bytes, IPsec about 52-73,
   WireGuard 60/80...), or the path goes from a private hop straight into an SSE provider's network (Zscaler,
@@ -82,7 +82,7 @@ def tunnel_index(s: Session) -> list[dict[str, Any]]:
         if integ is not None and integ.kind == "vyos":
             types = {str(r.get("name")): r.get("type") for r in (integ.data or {}).get("interfaces") or [] if isinstance(r, dict)}
         for r in _rows(d, integs):
-            kind = {"vti": "ipsec", "tunnel": "gre", "wireguard": "wireguard", "openvpn": "tls"}.get(types.get(r["ifname"]) or "") \
+            kind = r.get("tunnel") or {"vti": "ipsec", "tunnel": "gre", "wireguard": "wireguard", "openvpn": "tls"}.get(types.get(r["ifname"]) or "") \
                 or iface_kind(r["ifname"]) or iface_kind(r.get("label"))
             if kind and kind != "pppoe":
                 out.append({"net": r["iface"].network, "kind": kind, "device": d.hostname, "ifname": r["ifname"],
