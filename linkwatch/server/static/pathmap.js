@@ -18,7 +18,10 @@
   const hopKey = (p, h) => h.ip || `*${p.key}:${h.n}`;
   const placeName = pl => pl ? [pl.city, pl.country].filter(Boolean).join(", ") || `${pl.lat.toFixed(1)}, ${pl.lon.toFixed(1)}` : "Unknown";
   const HOW = { "geo-file": "Geo-IP (city database)", "geo-online": "Geo-IP (online lookup)", poller: "With the poller (private or unplaced address)",
-                previous: "With the hop before it (private or unplaced address)", next: "With the first hop that could be placed" };
+                previous: "With the hop before it (private or unplaced address)", next: "With the first hop that could be placed",
+                anycast: "With the hop before it (anycast address)", override: "Location override (Settings › Geo-IP)" };
+  const anycastNote = h => h.anycast ? `${h.anycast.name} anycast: answered by the site nearest this poller, so it is drawn where the path was before it.` +
+    (h.anycast.registered ? ` Geo-IP registers the block in ${placeName(h.anycast.registered)}, which is not where it answered.` : "") : "";
 
   const svg = document.getElementById("pm-svg"), canvas = document.getElementById("pm-canvas"), tip = document.getElementById("pm-tip");
   const q = new URLSearchParams(location.search);
@@ -361,7 +364,7 @@
     const h = p.hops[i], net = h.net;
     tip.innerHTML = `<div class="pm-tip-h"><span class="pm-hn" style="border-color:${HEALTH[h.health]}">${i + 1}</span><b class="mono">${esc(h.ip || "* * *")}</b></div>
       <div style="color:${netColor(net)}">${net.asn ? `<b>AS${net.asn}</b> ` : ""}${esc(net.name)}</div>
-      <div class="pm-tip-m">${esc(placeName(h.place))}</div>
+      <div class="pm-tip-m">${esc(placeName(h.place))}${h.anycast ? ` · anycast (${esc(h.anycast.name)})` : ""}</div>
       ${h.ip ? `<div class="pm-tip-s"><b>${h.avg != null ? h.avg.toFixed(1) + " ms" : "no reply"}</b> · ±${(h.stdev ?? 0).toFixed(1)} · <span style="color:${HEALTH[h.health]}">${(h.loss ?? 0).toFixed(0)}% loss${h.health === "limited" ? " (rate-limited)" : h.health === "bad" ? " (reaches the target)" : ""}</span></div>` : `<div class="pm-tip-s">No reply from this hop</div>`}`;
     tip.hidden = false;
     const left = xy[0] < center[0] ? xy[0] - 290 : xy[0] + 40, top = xy[1] + 34;
@@ -406,7 +409,7 @@
       (p.hops.length ? `<div class="scroll"><table class="pm-table"><thead><tr><th>#</th><th>Address</th><th>Network</th><th>Where</th><th class="n">Loss</th><th class="n">Avg</th></tr></thead><tbody>` +
       p.hops.map((h, i) => `<tr class="click${i === S.hop ? " on" : ""}" data-i="${i}"><td><span class="pm-hn${h.health === "none" || h.health === "limited" ? " dash" : ""}" style="border-color:${HEALTH[h.health]}">${i + 1}</span></td>
         <td class="mono">${esc(h.ip || "* * *")}</td><td>${h.net.asn ? `<b style="color:${netColor(h.net)}">AS${h.net.asn}</b>` : `<span class="dim">${esc(h.ip ? h.net.name.replace("Carrier-grade NAT", "CGNAT").replace(" network", "") : "")}</span>`}</td>
-        <td class="dim">${h.place ? esc(h.place.city || h.place.country || "") : "–"}</td>
+        <td class="dim">${h.place ? esc(h.place.city || h.place.country || "") : "–"}${h.anycast ? ` <span class="tag" title="${esc(anycastNote(h))}">anycast</span>` : ""}</td>
         <td class="n${h.health === "bad" ? " bad" : h.loss ? " wa" : ""}">${h.ip ? (h.loss ?? 0).toFixed(0) + "%" : "–"}</td><td class="n">${h.avg != null ? h.avg.toFixed(1) : "–"}</td></tr>`).join("") + `</tbody></table></div>` : `<p class="dim">No successful run yet.</p>`);
     hb.querySelectorAll("tr[data-i]").forEach(r => r.addEventListener("click", () => { S.hop = +r.dataset.i; render(); }));
     const h = S.hop != null ? p.hops[S.hop] : null;
@@ -417,7 +420,8 @@
     const f = v => v == null ? "–" : (+v).toFixed(1);
     hc.innerHTML = `<div class="pm-hh"><span class="pm-hn big${h.health === "none" || h.health === "limited" ? " dash" : ""}" style="border-color:${HEALTH[h.health]}">${S.hop + 1}</span><div><b class="mono">${esc(h.ip || "* * *")}</b>
         <div class="dim">${h.net.asn ? `<b style="color:${netColor(h.net)}">AS${h.net.asn}</b> ${esc(h.net.prefix || "")} · ` : ""}${esc(h.net.name)}</div></div></div>
-      <dl class="kv"><dt>Location</dt><dd>${esc(placeName(h.place))}</dd><dt>Placed by</dt><dd>${esc(HOW[h.how] || "Not placed")}</dd></dl>` +
+      <dl class="kv"><dt>Location</dt><dd>${esc(placeName(h.place))}</dd><dt>Placed by</dt><dd>${esc(HOW[h.how] || "Not placed")}</dd>${h.anycast ? `<dt>Anycast</dt><dd>${esc(h.anycast.name)}${h.anycast.registered ? ` <span class="dim">(registered in ${esc(placeName(h.anycast.registered))})</span>` : ""}</dd>` : ""}</dl>` +
+      (h.anycast ? `<p class="dim" style="margin:0 0 8px">${esc(anycastNote(h))} <a href="/settings#geoip">Override</a></p>` : "") +
       (h.ip ? `<div class="pm-stats">${stat("Loss", (h.loss ?? 0).toFixed(0) + "%", h.health === "bad" ? "bad" : h.loss ? "wa" : "")}${stat("Sent", h.sent ?? "–")}${stat("Last", f(h.last))}${stat("Avg", f(h.avg))}${stat("Best", f(h.best))}${stat("Worst", f(h.worst))}${stat("StDev", f(h.stdev))}${stat("Jitter", f(h.jitter))}</div>` +
         (h.health === "limited" ? `<p class="pm-note-s wa">Loss at this hop only: the router rate-limits replies to traceroute. Later hops are clean, so traffic is fine.</p>` :
          h.health === "bad" ? `<p class="pm-note-s bad">Loss starts here and carries on to the target.</p>` : "") +
