@@ -1,4 +1,5 @@
 """AI assistant: endpoint guard, secret redaction, read-only tools, the tool-calling loop, the pages and the log."""
+import base64
 import json
 import time
 from datetime import timedelta
@@ -160,6 +161,9 @@ def test_settings_ask_and_log(logged_in, app):
         r = logged_in.post("/settings/assistant/test", data={"base_url": ENDPOINT, "api_key": "sk-local-test-key-123456"})
         page = r.text
         assert "2 models offered" in page and 'option value="qwen2.5:7b"' in page
+        # the model list lives in the database, not the sign-in cookie (which nginx caps at 8 KB per header)
+        assert "qwen2.5" not in base64.b64decode(logged_in.cookies["lw_session"].split(".")[0] + "==").decode()
+        assert 'option value="llama3.1:8b"' in logged_in.get("/settings").text
         logged_in.post("/settings/assistant", data={"base_url": ENDPOINT, "api_key": "sk-local-test-key-123456", "model": "qwen2.5:7b",
                                                      "enabled": "on", "verify_tls": "on", "native_tools": "on", "access": "everyone",
                                                      "timeout_s": "60", "max_steps": "4", "log_days": "90"})

@@ -228,6 +228,8 @@ def create_app(config: Config | None = None) -> FastAPI:
             # CSRF defence in depth on top of the SameSite=Lax cookie: a browser always sends Origin (or at least
             # Referer) on a cross-site POST, so one naming another site is refused. Non-browser clients send neither.
             return JSONResponse({"detail": "Cross-site request refused"}, status_code=403)
+        if "assistant_models" in request.session:
+            del request.session["assistant_models"]   # an older version kept this list in the cookie; drop it
         uid = request.session.get("uid")
         user = None
         if uid:

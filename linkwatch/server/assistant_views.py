@@ -1,16 +1,30 @@
 """AI assistant pages: the chat, its settings (under Settings) and the question log (under Administration)."""
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy import func, select
 
 from . import assistant, events
+from .db import get_setting, set_setting
 from .assistant import AssistantError, Settings, endpoint_problem
 from .models import AssistantQuery
 from .web import _who, back, flash, render, st
 
 router = APIRouter(include_in_schema=False)
+
+MODELS_SETTING = "assistant_models"
+
+
+def offered_models(s) -> list[str]:
+    """The model names the endpoint offered at the last Test connection (for the Settings picker)."""
+    try:
+        ids = json.loads(get_setting(s, MODELS_SETTING) or "[]")
+    except ValueError:
+        return []
+    return [str(i) for i in ids] if isinstance(ids, list) else []
 
 EXAMPLES = [
     "Is anything wrong on the network right now?",
@@ -142,7 +156,11 @@ async def test_settings(request: Request):
     except AssistantError as exc:
         flash(request, f"Test failed: {exc}", "warn")
         return back("/settings#assistant")
-    request.session["assistant_models"] = [m["id"] for m in models][:60]
+    # Kept in the database, not the sign-in cookie: a long model list there pushed the cookie past nginx's
+    # header limit ("400 Request Header Or Cookie Too Large") and locked the browser out.
+    with st(request).db.session() as s:
+        set_setting(s, MODELS_SETTING, json.dumps([str(m["id"])[:200] for m in models][:200]))
+    request.session.pop("assistant_models", None)
     ids = [m["id"] for m in models]
     msg = f"Connected to {cfg.host}: {len(models)} model{'s' if len(models) != 1 else ''} offered."
     kind = "ok"
