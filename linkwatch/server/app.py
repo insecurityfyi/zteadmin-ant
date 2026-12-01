@@ -49,7 +49,7 @@ def asset_version(static: Path | None = None) -> str:
             h.update(f.relative_to(static).as_posix().encode())
             h.update(f.read_bytes())
     return h.hexdigest()[:10]
-VIEWER_MAY_POST = ("/logout", "/account")
+VIEWER_MAY_POST = ("/logout", "/account", "/assistant/ask")   # the assistant only reads; Settings > AI assistant decides who may use it
 
 
 @dataclass
@@ -322,6 +322,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         return RedirectResponse("/login", status_code=303)
 
     from .admin import router as admin_router
+    from .assistant_views import router as assistant_router
     from .api import router as api_router
     from .dashboard import router as dashboard_router
     from .rules_views import router as rules_router
@@ -368,5 +369,6 @@ def create_app(config: Config | None = None) -> FastAPI:
     app.include_router(zscaler_ai_router)
     app.include_router(zsai_router)
     app.include_router(nss_router)       # Zscaler Cloud NSS ingest and user activity
+    app.include_router(assistant_router)  # AI assistant chat, its settings and the question log
     app.include_router(admin_router)
     return app

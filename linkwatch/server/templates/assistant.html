@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Assistant{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Assistant</h1><p>Ask about your network in plain English. Answers come from {% if cfg.ready %}<b>{{ cfg.model }}</b> on {{ cfg.host }}, your own model server{% else %}your own model server{% endif %}. It can look things up but can't change anything, it never sees passwords or keys, and every question is logged.</p></div>
+  {% if cfg.ready and allowed %}<div class="actions"><button class="btn" type="button" id="ai-new">New conversation</button></div>{% endif %}</div>
+{% if not cfg.ready %}
+<div class="p" style="margin-top:16px"><h2 style="margin-top:0">Not set up yet</h2>
+  {% if me and me.role == 'admin' %}<p>Connect your self-hosted model under <a href="/settings#assistant">Settings &gt; AI assistant</a>: the endpoint URL, an API key and the model to use. See <a href="/help/ai-assistant">Help</a> for Open WebUI and Ollama.</p>
+  {% else %}<p class="dim">An administrator hasn't connected a model yet.</p>{% endif %}</div>
+{% elif not allowed %}
+<div class="p" style="margin-top:16px"><p class="dim" style="margin:0">The assistant is limited to administrators.</p></div>
+{% else %}
+<div class="ai-wrap">
+  <div class="ai-log" id="ai-log" aria-live="polite">
+    <div class="ai-empty" id="ai-empty"><p class="dim" style="margin-top:0">Try one of these, or ask your own:</p>
+      <div class="ai-examples">{% for e in examples %}<button class="btn sm" type="button" data-example>{{ e }}</button>{% endfor %}</div></div>
+  </div>
+  <form class="ai-form" id="ai-form" autocomplete="off">
+    <textarea id="ai-q" rows="2" maxlength="2000" placeholder="Why is the Atlanta path slow?" aria-label="Your question">{{ prefill }}</textarea>
+    <button class="btn pri" type="submit" id="ai-send">Ask</button>
+  </form>
+  <p class="help" style="margin:6px 2px 0">Answers can be wrong: check the numbers on the linked pages. Enter sends, Shift+Enter adds a line.</p>
+</div>
+<script src="/static/assistant.js?v={{ asset_version }}" defer></script>
+{% endif %}
+{% endblock %}

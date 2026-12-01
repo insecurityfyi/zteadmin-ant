@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Assistant log{% endblock %}
+{% block content %}
+<div class="head"><div><h1>Assistant log</h1><p>Every question asked of the AI assistant: who asked, from where, what the model looked up, and what it answered. Questions are stored as they were sent, after secrets were removed. Kept {{ cfg.log_days }} days.</p></div>
+  <div class="actions"><a class="btn" href="/settings#assistant">Settings</a><a class="btn" href="/admin">Administration</a></div></div>
+<div class="p" style="margin-top:16px">
+  <form method="get" class="actions" style="justify-content:flex-start;margin-bottom:12px"><label class="f" style="flex-direction:row;align-items:center;gap:8px">User
+    <select name="user" onchange="this.form.submit()"><option value="">Everyone</option>{% for u in users %}<option {% if u == user %}selected{% endif %}>{{ u }}</option>{% endfor %}</select></label>
+    <span class="dim">{{ total|num }} question{{ '' if total == 1 else 's' }}</span></form>
+  {% if rows %}<div class="scroll"><table><thead><tr><th>When (UTC)</th><th>User</th><th>Question and answer</th><th>Lookups</th><th>Model</th><th class="n">Time</th></tr></thead><tbody>
+  {% for r in rows %}<tr>
+    <td class="nw">{{ r.at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+    <td class="nw">{{ r.username or '–' }}<div class="dim mono" style="font-size:12px">{{ r.ip or '' }}</div></td>
+    <td style="min-width:320px"><details><summary><b>{{ r.question[:160] }}{{ '…' if r.question|length > 160 }}</b></summary>
+      <div class="ai-logq"><div class="lbl">Question</div><pre>{{ r.question }}</pre>
+      {% if r.answer %}<div class="lbl">Answer</div><pre>{{ r.answer }}</pre>{% endif %}
+      {% if r.error %}<div class="lbl">Error</div><pre class="bad">{{ r.error }}</pre>{% endif %}
+      {% if r.tools %}<div class="lbl">Lookups</div><ol>{% for t in r.tools %}<li><code>{{ t.name }}</code> <span class="mono dim">{{ t.args|tojson }}</span> · {{ t.ms }} ms · {{ t.chars|num }} chars{% if t.error %} · <span class="bad">{{ t.error }}</span>{% endif %}</li>{% endfor %}</ol>{% endif %}
+      <div class="dim">Endpoint {{ r.endpoint or '–' }}{% if r.prompt_tokens %} · {{ r.prompt_tokens|num }} prompt + {{ (r.completion_tokens or 0)|num }} answer tokens{% endif %}{% if r.redactions %} · {{ r.redactions }} secret{{ '' if r.redactions == 1 else 's' }} removed before sending{% endif %} · conversation <span class="mono">{{ r.conversation[:8] }}</span></div></div></details>
+      {% if r.state == 'error' %}<span class="pill down">failed</span>{% elif r.state == 'running' %}<span class="pill">running</span>{% endif %}{% if r.redactions %} <span class="tag priv" title="Secrets removed before the question or data was sent">{{ r.redactions }} redacted</span>{% endif %}</td>
+    <td>{% for t in (r.tools or [])[:6] %}<span class="tag">{{ t.name }}</span> {% endfor %}{% if (r.tools or [])|length > 6 %}<span class="dim">+{{ (r.tools|length) - 6 }}</span>{% endif %}</td>
+    <td class="mono nw">{{ r.model or '–' }}</td>
+    <td class="n nw">{{ ((r.duration_ms or 0) / 1000)|round(1) }} s</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="actions" style="justify-content:flex-start;margin-top:12px">{% if page > 1 %}<a class="btn sm" href="?user={{ user|urlencode }}&amp;page={{ page - 1 }}">Newer</a>{% endif %}{% if page * 50 < total %}<a class="btn sm" href="?user={{ user|urlencode }}&amp;page={{ page + 1 }}">Older</a>{% endif %}</div>
+  {% else %}<p class="dim" style="margin:0">No questions yet.</p>{% endif %}
+</div>
+{% endblock %}

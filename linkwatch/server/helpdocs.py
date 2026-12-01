@@ -34,7 +34,7 @@ CONTEXT = {"overview": "dashboard", "devices": "devices", "ports": "ports-and-he
            "eventlog": "event-log", "discovery": "devices", "oids": "custom-oids", "oid": "custom-oids",
            "mib": "custom-oids", "pollers": "pollers", "settings": "account-settings-admin",
            "admin": "account-settings-admin", "account": "account-settings-admin", "ssh": "remote-access",
-           "rdp": "remote-access", "unifi": "wireless"}
+           "rdp": "remote-access", "unifi": "wireless", "assistant": "ai-assistant"}
 
 
 def context_slug(nav: str | None, section: str | None) -> str:
