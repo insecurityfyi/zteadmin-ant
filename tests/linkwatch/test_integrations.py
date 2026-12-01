@@ -34,6 +34,8 @@ def test_zscaler_oneapi_collects_all_products():
         {"id": 3, "name": "Outlook", "score": 82, "total_users": 40}, {"id": 4, "name": "Teams", "score": 21}]))
     respx.get("https://api.zsapi.net/zcc/papi/public/v1/getDevices").mock(return_value=httpx.Response(200, json=[
         {"agentVersion": "4.5", "osVersion": "Windows 11"}, {"agentVersion": "4.5", "osVersion": "macOS 15"}]))
+    respx.get("https://api.zsapi.net/zia/api/v1/deviceGroups").mock(return_value=httpx.Response(200, json=[]))
+    respx.get("https://api.zsapi.net/zia/api/v1/deviceGroups/devices").mock(return_value=httpx.Response(200, json=[]))
     z = build("zscaler", {"vanity_domain": "acme", "client_id": "id", "client_secret": "s", "zpa_customer_id": "999", "ai": False})
     recs = {r["external_id"]: r for r in z.collect()}
     assert token.call_count == 1                     # token cached across calls
@@ -55,6 +57,41 @@ def test_zscaler_product_failure_is_partial():
                           "zia": False, "zpa": False, "zdx": True, "zcc": True})
     recs = z.collect()
     assert len(recs) == 1 and "ZDX" in z.errors[0]
+
+
+@respx.mock
+def test_zscaler_device_groups_membership():
+    respx.post("https://acme.zslogin.net/oauth2/v1/token").mock(return_value=httpx.Response(200, json={"access_token": "t"}))
+    respx.get("https://api.zsapi.net/zcc/papi/public/v1/getDevices").mock(return_value=httpx.Response(200, json=[
+        {"machineHostname": "LT-0042", "agentVersion": "4.5.0.1", "registrationState": "Registered", "lastSeenTime": "2026-11-30"}]))
+    groups = respx.get("https://api.zsapi.net/zia/api/v1/deviceGroups").mock(return_value=httpx.Response(200, json=[
+        {"id": 1, "name": "Windows", "groupType": "ZCC_OS", "osType": "WINDOWS_OS", "predefined": True,
+         "deviceNames": "LT-0042, GONE-01", "deviceCount": 2},
+        {"id": 2, "name": "Mac", "groupType": "ZCC_OS", "osType": "MAC_OS", "predefined": True, "deviceCount": 1},
+        {"id": 3, "name": "No Client Connector", "groupType": "NON_ZCC", "osType": "ANY", "predefined": True}]))
+    respx.get("https://api.zsapi.net/zia/api/v1/deviceGroups/devices").mock(return_value=httpx.Response(200, json=[
+        {"id": 10, "name": "LT-0042", "hostName": "LT-0042", "deviceGroupType": "ZCC_OS", "osType": "WINDOWS_OS", "ownerName": "ada"},
+        {"id": 11, "name": "mb-7", "hostName": "mb-7", "deviceGroupType": "ZCC_OS", "osType": "MAC_OS", "ownerName": "bo"},
+        {"id": 12, "name": "odd-1", "deviceGroupType": "CBI", "osType": "OTHER_OS"}]))
+    z = build("zscaler", {"vanity_domain": "acme", "client_id": "id", "client_secret": "s", "zpa": False, "zdx": False, "ai": False,
+                          "zia": True})
+    z._collect_zia = lambda: []                                      # only the device groups matter here
+    z.collect()
+    assert z.errors == [] and z.data["products"]["devgroups"]["ok"]
+    assert groups.calls[0].request.url.params["includeDeviceInfo"] == "true"
+    dg = z.data["devgroups"]
+    g = {x["name"]: x for x in dg["groups"]}
+    assert g["Windows"]["how"] == "listed" and g["Windows"]["unknown"] == ["GONE-01"] and g["Windows"]["count"] == 2
+    assert g["Mac"]["how"] == "inferred" and [dg["devices"][i]["name"] for i in g["Mac"]["members"]] == ["mb-7"]
+    assert g["No Client Connector"]["members"] == [] and g["No Client Connector"]["how"] == "none"
+    win = dg["devices"][0]
+    assert win["groups"] == ["Windows"] and win["zcc"]["version"] == "4.5.0.1"
+    assert dg["ungrouped"] == 1 and dg["zcc_matched"] == 1
+
+
+def test_zscaler_device_groups_follow_zia():
+    z = build("zscaler", {"vanity_domain": "acme", "client_id": "id", "client_secret": "s", "zia": False})
+    assert not z._enabled("devgroups")
 
 
 AI_ONLY = {"vanity_domain": "acme", "client_id": "ai-id", "client_secret": "s", "zia": False, "zpa": False, "zdx": False, "zcc": False}

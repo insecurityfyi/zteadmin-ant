@@ -1,6 +1,7 @@
 {% from "_iv.html" import chart, legend, meter, yesno, dot, filter_box %}
 {% import "_zai.html" as zai with context %}
 {% set zia, zpa, zdx, zcc, ztb = data.zia or {}, data.zpa or {}, data.zdx or {}, data.zcc or {}, data.ztb or {} %}
+{% set dg = data.devgroups or {} %}
 {% set ai = data.ai or {} %}
 {% set products = data.products or {} %}
 {% if tab == 'overview' %}
@@ -100,6 +101,41 @@
     <div class="scroll" style="max-height:560px;overflow:auto"><table id="zcc-dev"><thead><tr><th>Device</th><th>User</th><th>OS</th><th>Agent</th><th>State</th><th>Last seen</th></tr></thead><tbody>
     {% for d in zcc.devices or [] %}<tr data-q="{{ [d.hostname, d.user, d.os, d.version, d.state, d.model]|select|join(' ')|lower }}"><td><b>{{ d.hostname or '–' }}</b><div class="dim" style="font-size:12px">{{ d.model or '' }}</div></td><td>{{ d.user or '' }}</td><td>{{ d.os or '' }}</td><td class="mono">{{ d.version or '' }}</td>
       <td class="{{ '' if (d.state or '')|lower == 'registered' else 'dim' }}">{{ d.state or '' }}</td><td class="dim nw">{{ d.last_seen or '' }}</td></tr>{% endfor %}</tbody></table></div></div>
+</div>
+
+{% elif tab == 'devgroups' %}
+{% set devs, groups = dg.devices or [], dg.groups or [] %}
+<div class="kpis">
+  <div class="kpi"><span>Device groups</span><b>{{ groups|length }}</b><em>{{ groups|selectattr('predefined')|list|length }} predefined</em></div>
+  {% set big = groups|sort(attribute='count', reverse=true)|first %}
+  <div class="kpi"><span>Largest group</span><b>{{ big.count|num if big else '–' }}</b><em>{{ big.name if big else '&nbsp;'|safe }}</em></div>
+  <div class="kpi"><span>Devices</span><b>{{ (dg.total or 0)|num }}</b><em>from ZIA device groups</em></div>
+  <div class="kpi"><span>In no group</span><b class="{{ 'wa' if dg.ungrouped else '' }}">{{ (dg.ungrouped or 0)|num }}</b><em>&nbsp;</em></div>
+  <div class="kpi"><span>Matched to Client Connector</span><b>{{ (dg.zcc_matched or 0)|num if dg.zcc_checked else '–' }}</b><em>{% if dg.zcc_checked %}by hostname{% else %}turn on Client Connector to match{% endif %}</em></div>
+</div>
+<div class="grid">
+  <div class="p"><div class="ph"><h2>Groups and their devices</h2><span class="sub">open a group to see who is in it</span></div>
+    {% for g in groups %}<details style="border-top:1px solid var(--line);padding:8px 2px">
+      <summary style="cursor:pointer"><b>{{ g.name }}</b> <span class="dim">· {{ g.count|num }} device{{ '' if g.count == 1 else 's' }}</span>
+        {% if g.type %} <span class="tag">{{ g.type }}</span>{% endif %}{% if g.os and g.os != 'ANY' %} <span class="tag">{{ g.os }}</span>{% endif %}
+        {% if g.predefined %} <span class="tag">predefined</span>{% endif %}
+        {% if g.how == 'inferred' %} <span class="tag" title="ZIA listed no device names for this group, so devices were matched on group type and OS">inferred</span>{% endif %}
+        {% if g.description %}<div class="dim" style="font-size:12px;margin-left:16px">{{ g.description }}</div>{% endif %}</summary>
+      <div class="scroll" style="max-height:420px;overflow:auto;margin-top:6px"><table><thead><tr><th>Device</th><th>Owner</th><th>OS</th><th>Model</th><th>Client Connector</th></tr></thead><tbody>
+      {% for i in g.members %}{% set d = devs[i] %}<tr><td><b>{{ d.host or d.name or '–' }}</b>{% if d.host and d.name and d.name != d.host %}<div class="dim" style="font-size:12px">{{ d.name }}</div>{% endif %}</td>
+        <td>{{ d.owner or '' }}</td><td>{{ d.os or '' }}{% if d.os_version %} <span class="dim">{{ d.os_version }}</span>{% endif %}</td><td>{{ d.model or '' }}</td>
+        <td>{% if d.zcc %}<span class="mono">{{ d.zcc.version or '' }}</span> <span class="{{ '' if (d.zcc.state or '')|lower == 'registered' else 'dim' }}">{{ d.zcc.state or '' }}</span>{% else %}<span class="dim">–</span>{% endif %}</td></tr>{% endfor %}
+      {% for n in g.unknown %}<tr><td><b>{{ n }}</b></td><td colspan="4" class="dim">named by the group, not returned by the device list</td></tr>{% endfor %}
+      {% if not g.members and not g.unknown %}<tr><td colspan="5" class="dim">No devices.</td></tr>{% endif %}
+      </tbody></table></div></details>
+    {% else %}<p class="dim">ZIA returned no device groups.</p>{% endfor %}</div>
+  <div class="p"><div class="ph"><h2>Devices</h2>{% if devs|length < (dg.total or 0) %}<span class="sub">first {{ devs|length|num }} of {{ dg.total|num }}</span>{% endif %}{{ filter_box('dg-dev', 'Host, owner, group, OS') }}</div>
+    <div class="scroll" style="max-height:560px;overflow:auto"><table id="dg-dev"><thead><tr><th>Device</th><th>Owner</th><th>Device groups</th><th>Group type</th><th>OS</th><th>Model</th><th>Agent</th><th>State</th><th>Last seen</th></tr></thead><tbody>
+    {% for d in devs %}<tr data-q="{{ ([d.host, d.name, d.owner, d.type, d.os, d.os_version, d.model] + d.groups)|select|join(' ')|lower }}"><td><b>{{ d.host or d.name or '–' }}</b></td><td>{{ d.owner or '' }}</td>
+      <td>{% for gname in d.groups %}<span class="tag">{{ gname }}</span> {% else %}<span class="wa">none</span>{% endfor %}</td><td class="mono" style="font-size:12px">{{ d.type or '' }}</td>
+      <td>{{ d.os or '' }}{% if d.os_version %} <span class="dim">{{ d.os_version }}</span>{% endif %}</td><td>{{ d.model or '' }}</td>
+      <td class="mono">{{ d.zcc.version if d.zcc else '' }}</td><td class="{{ '' if d.zcc and (d.zcc.state or '')|lower == 'registered' else 'dim' }}">{{ d.zcc.state if d.zcc else '' }}</td><td class="dim nw">{{ d.zcc.last_seen if d.zcc else '' }}</td></tr>
+    {% else %}<tr><td colspan="9" class="dim">No devices.</td></tr>{% endfor %}</tbody></table></div></div>
 </div>
 
 {% elif tab == 'ztb' %}
