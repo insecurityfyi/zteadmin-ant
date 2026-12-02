@@ -30,8 +30,9 @@ An FTD managed by an FMC has its FDM API turned off, so connect the FMC instead.
 
 ### How it feeds the rest of VisCon1
 
-- **Devices and alerts.** Each FTD is a Firewall device. Each site-to-site tunnel is its own *VPN tunnel* object, so a
-  tunnel going down raises the normal device-down alert and shows in the alert list. A firewall goes amber (warn) when
+- **Devices and alerts.** Each FTD is a Firewall device. Each site-to-site tunnel is a *tunnel* object on the
+  integration's page (not in Devices or on the maps); a tunnel going down still raises the normal down alert and shows in
+  the alert list. A firewall goes amber (warn) when
   its HA peer isn't healthy (for example *Active / Failed*), when the interface of a default route is down, or when FMC
   reports its health as yellow or red.
 - **One device with SNMP.** If you also poll the FTD over SNMP, VisCon1 shows both on one device (matched on serial

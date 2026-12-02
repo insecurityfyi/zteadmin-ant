@@ -71,6 +71,10 @@ class Database:
             for key, name, desc, sev, thr, polls in DEFAULT_RULES:
                 if key not in have:
                     s.add(AlertRule(key=key, name=name, description=desc, severity=sev, threshold=thr, polls=polls))
+        with self.session() as s:
+            # older versions saved integration objects (Zscaler locations, tunnels, SSE sites...) as devices
+            from .intobjects import reclassify
+            reclassify(s)
 
     def add_missing_columns(self) -> None:
         """create_all() makes new tables but not new columns on old ones. Add nullable columns that are missing."""

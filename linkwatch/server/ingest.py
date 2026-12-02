@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from ..common.mac import is_multicast, is_shared, norm_mac
 from . import events
 from .alerts import Alerter
-from .models import (Device, DeviceMetric, Integration, IntegrationMetric, Neighbor, Poller, Port, PortMetric, ProcessedBatch, Sensor,
+from .models import (Device, DeviceMetric, Integration, IntegrationMetric, IntegrationObject, Neighbor, Poller, Port, PortMetric, ProcessedBatch, Sensor,
                      SensorMetric, Site, utcnow)
 
 COUNTER32 = 2**32
@@ -327,13 +327,32 @@ def ingest_integration(s: Session, alerter: Alerter, integ: Integration, item: d
     integ.object_count = len(records)
     alerter.set("integration_failed", ref, False)
 
+    from ..integrations.base import object_kind
+    from . import intobjects
     current = {d.external_id: d for d in s.scalars(select(Device).where(Device.integration_id == integ.id))}
+    objects = {o.external_id: o for o in s.scalars(select(IntegrationObject).where(IntegrationObject.integration_id == integ.id))}
     seen: set[str] = set()
     for rec in records:
         ext = str(rec.get("external_id") or "")
         if not ext:
             continue
         seen.add(ext)
+        okind = object_kind(integ.kind, rec)
+        if okind is not None:          # a location, tunnel, site, roll-up...: the integration's page, not Devices
+            old = current.pop(ext, None)
+            if old is not None and old.source == integ.kind:
+                objects[ext] = intobjects.move_device(s, old, integ, okind, alerter)
+            elif old is not None:
+                intobjects.detach_device(s, old, integ)
+            obj = objects.get(ext)
+            if obj is None:
+                obj = objects[ext] = IntegrationObject(integration_id=integ.id, external_id=ext, kind=okind, status="unknown",
+                                                       name=str(rec.get("hostname") or ext)[:255], extra={})
+                s.add(obj)
+            intobjects.apply_record(s, obj, integ, rec, okind, ts)
+            s.flush()
+            intobjects.evaluate(alerter, obj, integ)
+            continue
         dev = current.get(ext)
         if dev is None or dev.source == integ.kind:
             # the same box polled over SNMP: put the API data on it instead of keeping two devices
@@ -363,6 +382,10 @@ def ingest_integration(s: Session, alerter: Alerter, integ: Integration, item: d
         if ext not in seen and dev.source == integ.kind and dev.status != "unknown":
             set_status(dev, "unknown", f"No longer reported by {integ.name}")
             alerter.evaluate_device(dev)
+    for ext, obj in objects.items():
+        if ext not in seen and obj.status != "unknown":
+            intobjects.set_status(s, obj, integ, "unknown", f"No longer reported by {integ.name}")
+            intobjects.resolve(alerter, obj)
     counts = {k: sum(1 for r in records if r.get("status") == k) for k in ("up", "warn", "down")}
     s.add(IntegrationMetric(integration_id=integ.id, key="objects", ts=ts, a=counts["up"], b=len(records),
                             c=counts["warn"] + counts["down"]))

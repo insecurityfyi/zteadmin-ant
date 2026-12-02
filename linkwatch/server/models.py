@@ -255,6 +255,32 @@ class Device(Base):
     ports: Mapped[list["Port"]] = relationship(back_populates="device", cascade="all, delete-orphan", order_by="Port.ifindex")
 
 
+class IntegrationObject(Base):
+    """Something an integration reports that is not a device: a Zscaler location, a GRE or IPsec tunnel, an SSE site,
+    a ZDX application, a Cloudflare zone, a fleet or policy roll-up. Shown on the integration's own page and alerted
+    on there, but kept out of the Devices inventory, the maps and device counts. See integrations/base.py object_kind."""
+    __tablename__ = "integration_objects"
+    __table_args__ = (UniqueConstraint("integration_id", "external_id", name="uq_intobj_external"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    integration_id: Mapped[int] = mapped_column(ForeignKey("integrations.id", ondelete="CASCADE"), index=True)
+    external_id: Mapped[str] = mapped_column(String(255))
+    kind: Mapped[str] = mapped_column(String(24))            # location | tunnel | site | application | zone | summary
+    name: Mapped[str] = mapped_column(String(255))
+    type: Mapped[str | None] = mapped_column(String(40))     # the integration's own label ("Zscaler", "VPN tunnel")
+    platform: Mapped[str | None] = mapped_column(String(255))
+    ip: Mapped[str | None] = mapped_column(String(255))
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(16), default="unknown")
+    status_since: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    status_reason: Mapped[str | None] = mapped_column(String(255))
+    detail: Mapped[str | None] = mapped_column(String(500))
+    extra: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    site: Mapped[Site | None] = relationship()
+    integration: Mapped[Integration] = relationship()
+
+
 class Port(Base):
     __tablename__ = "ports"
     __table_args__ = (UniqueConstraint("device_id", "ifindex", name="uq_port_ifindex"),)

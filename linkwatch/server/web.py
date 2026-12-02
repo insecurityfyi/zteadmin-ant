@@ -1049,6 +1049,8 @@ def integration_edit(request: Request, iid: int):
         ctx = _integration_ctx(s, integ.kind, integ)
         ctx["values"] = {f.name: (mask(cfg.get(f.name)) if f.kind == "password" else cfg.get(f.name, f.default)) for f in ctx["cls"].fields}
         ctx["objects"] = s.scalars(select(Device).where(Device.integration_id == iid).order_by(Device.hostname).limit(500)).all()
+        from .models import IntegrationObject
+        ctx["non_devices"] = s.scalar(select(func.count(IntegrationObject.id)).where(IntegrationObject.integration_id == iid)) or 0
     ctx["test_result"] = request.session.pop("test_result", None)
     return render(request, "integration_form.html", ctx)
 
@@ -1145,6 +1147,10 @@ def integration_delete(request: Request, iid: int):
         if integ is None:
             raise HTTPException(404)
         pid = integ.poller_id
+        from .models import Alert, IntegrationObject
+        refs = [f"object:{oid}" for oid in s.scalars(select(IntegrationObject.id).where(IntegrationObject.integration_id == iid))]
+        for a in s.scalars(select(Alert).where(Alert.ref.in_(refs), Alert.state.in_(("open", "ack")))) if refs else []:
+            a.state, a.resolved_at = "resolved", utcnow()     # its objects go with it (ON DELETE CASCADE)
         for d in s.scalars(select(Device).where(Device.integration_id == iid)):
             if d.source == integ.kind:
                 s.delete(d)

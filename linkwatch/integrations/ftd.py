@@ -575,7 +575,8 @@ class FTD(Integration):
             recs.append(rec)
         if users_all is not None:
             self.data["vpn_users"] = users_all
-        # each site-to-site tunnel is its own object, so a tunnel going down raises the usual device-down alert
+        # each site-to-site tunnel is its own object (an integration object, not a device: see integrations/base.py
+        # object_kind), so a tunnel going down raises the usual down alert
         seen = set()
         for t in self.data["tunnels"]:
             key = f"{t.get('owner') or 'fmc'}-vpn-{t.get('topology') or ''}-{t.get('name')}"
