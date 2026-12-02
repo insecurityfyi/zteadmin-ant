@@ -1173,8 +1173,10 @@ def settings(request: Request):
         geo_rules = georules.text(georules.load(s))
         from .assistant import Settings as AssistantSettings
         ai = AssistantSettings.load(s, st(request).vault)
+        from .assistant_views import offered_models
+        ai_models = offered_models(s)
     return render(request, "settings.html", {
-        "ai": ai, "ai_key": mask(ai.api_key), "ai_models": request.session.get("assistant_models") or [],
+        "ai": ai, "ai_key": mask(ai.api_key), "ai_models": ai_models,
         "isp_ranges": isp_ranges, "isp_lookup": isp_lookup, "geo": geo, "geo_rules": geo_rules,
         "profiles": profiles, "usage": usage, "transports": transports, "keys": keys, "interval": interval,
         "base_name": base_name, "next_name": next_name,
