@@ -49,10 +49,11 @@
 {% endif %}
 </div>
 {% if integ %}
-<div class="p c6"><div class="ph"><h2>Objects from this integration</h2><span class="sub">{{ objects|length }}</span></div>
+<div class="p c6"><div class="ph"><h2>Devices from this integration</h2><span class="sub">{{ objects|length }}</span></div>
+  {% if non_devices %}<p class="dim" style="margin:0 0 8px">Plus {{ non_devices }} location{{ '' if non_devices == 1 else 's' }}, tunnels, sites and other objects that aren't devices, listed on <a href="/integrations/{{ integ.id }}/overview">its page</a>.</p>{% endif %}
   {% if objects %}<div class="scroll"><table><thead><tr><th></th><th>Name</th><th>Type</th><th>Details</th></tr></thead><tbody>
   {% for d in objects %}<tr class="click" onclick="location.href='/devices/{{ d.id }}'"><td><span class="dot d-{{ d.status }}"></span></td><td><a class="row" href="/devices/{{ d.id }}">{{ d.hostname }}</a></td><td class="dim">{{ d.platform or d.type }}</td><td class="dim">{{ d.detail or '' }}</td></tr>{% endfor %}
-  </tbody></table></div>{% else %}<p class="dim" style="margin:0">Nothing synced yet.</p>{% endif %}</div>
+  </tbody></table></div>{% elif not non_devices %}<p class="dim" style="margin:0">Nothing synced yet.</p>{% endif %}</div>
 {% endif %}
 </div>
 {% endblock %}

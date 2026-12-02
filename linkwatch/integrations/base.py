@@ -35,6 +35,56 @@ class Record(TypedDict, total=False):
     detail: str               # one line shown in the UI
     extra: dict[str, Any]
     ports: list[dict[str, Any]]   # optional, same shape as SNMP ports (ifindex, name, in_octets...)
+    entity: str               # optional: "device" (default), or an OBJECT_KINDS key for things that aren't boxes
+
+
+# What an integration reports that is not a box on the network: kept on the integration's own page
+# (server/models.py IntegrationObject), never in the Devices inventory or on the maps.
+OBJECT_KINDS = {
+    "location": "Location",
+    "tunnel": "Tunnel",
+    "site": "Site",
+    "application": "Application",
+    "zone": "Zone",
+    "summary": "Summary",
+}
+SSE_KINDS = ("cloudflare", "netskope", "cato", "prisma")
+
+
+def object_kind(integration_kind: str, rec: dict[str, Any]) -> str | None:
+    """None when the record is a real device (firewall, switch, AP, VM, NAS, connector VM...), else its OBJECT_KINDS key.
+
+    An integration can say so itself with ``entity``. Older pollers don't send it, and rows saved before this
+    existed have only the external ID, type and product, so the rules below recognise each integration's objects
+    from those. Anything not recognised stays a device.
+    """
+    ent = str(rec.get("entity") or "").strip().lower()
+    if ent:
+        return None if ent == "device" else (ent if ent in OBJECT_KINDS else "summary")
+    ext = str(rec.get("external_id") or "")
+    typ = str(rec.get("type") or "")
+    if typ == "VPN tunnel":                              # FortiGate and FTD site-to-site tunnels
+        return "tunnel"
+    if integration_kind == "zscaler":
+        for prefix, kind in (("zia-loc-", "location"), ("zia-gre-", "tunnel"), ("zdx-app-", "application"),
+                             ("ztb-site-", "site"), ("zcc-summary", "summary"), ("ai-summary", "summary")):
+            if ext.startswith(prefix):
+                return kind
+        return None                                      # ZPA App Connectors are VMs on the customer's network
+    if integration_kind == "zsai":
+        return "summary" if ext == "zsai-fleet" else None
+    if integration_kind in SSE_KINDS:
+        if ext.startswith("sites-connector-"):           # Cloudflare Magic WAN Connector: an appliance
+            return None
+        if ext.startswith("sites-"):
+            return "site"
+        if ext.startswith("private-"):
+            # Cloudflare Tunnels and Prisma service connections are tunnels; NPA publishers and ZTNA connectors are VMs
+            return "tunnel" if integration_kind == "cloudflare" or ext.startswith("private-sc-") else None
+        if ext.startswith("zones-"):
+            return "zone"
+        return "summary"                                 # users/policy/apps/dlp/gateway/access/dex/audit roll-ups
+    return None
 
 
 @dataclass(frozen=True)

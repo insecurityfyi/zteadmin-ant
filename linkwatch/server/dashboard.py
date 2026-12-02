@@ -164,6 +164,9 @@ def load_events(s: Session, o: dict) -> dict:
 def load_integrations(s: Session, o: dict) -> dict:
     rows = s.scalars(select(Integration).order_by(Integration.name)).all()
     counts = dict(s.execute(select(Device.integration_id, func.count(Device.id)).group_by(Device.integration_id)).all())
+    from .models import IntegrationObject     # locations, tunnels, sites...: objects too, though not devices
+    for iid, n in s.execute(select(IntegrationObject.integration_id, func.count(IntegrationObject.id)).group_by(IntegrationObject.integration_id)):
+        counts[iid] = counts.get(iid, 0) + n
     return {"integrations": rows, "counts": counts}
 
 

@@ -376,7 +376,12 @@ def test_ftd_page_series_map_and_overlays(logged_in, app):
         keys = {(m.integration_id, m.key) for m in s.scalars(select(IntegrationMetric))}
         devs = {d.hostname: d for d in s.scalars(select(Device))}
         assert len(devs["ftd-branch"].ports) == 5
-        assert devs["ftd-branch VPN DR-site"].status == "down"
+        # site-to-site tunnels are integration objects, not devices, but keep their status and their down alert
+        assert "ftd-branch VPN DR-site" not in devs
+        from linkwatch.server.models import Alert, IntegrationObject
+        tun = s.scalar(select(IntegrationObject).where(IntegrationObject.name == "ftd-branch VPN DR-site"))
+        assert tun.kind == "tunnel" and tun.status == "down"
+        assert s.scalar(select(Alert).where(Alert.ref == f"object:{tun.id}", Alert.rule_key == "device_down")).device_id is None
         assert mac_by_ip(s)["192.168.10.50"]["mac"] == "a4:bb:6d:01:02:03"
         idx = overlays.tunnel_index(s)
         nets = {(str(t["net"]), t["kind"], t["device"]) for t in idx}

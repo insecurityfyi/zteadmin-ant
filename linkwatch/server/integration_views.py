@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from ..integrations import REGISTRY
-from .models import Device, Integration
+from .models import Device, Integration, IntegrationObject
 from .web import back, render, st
 
 router = APIRouter(include_in_schema=False)
@@ -44,10 +44,16 @@ def integration_overview(request: Request, iid: int, tab: str = "overview"):
         devices = s.scalars(select(Device).where(Device.integration_id == iid)
                             .options(selectinload(Device.site), selectinload(Device.ports), selectinload(Device.poller))
                             .order_by(Device.type, Device.hostname).limit(2000)).all()
+        # locations, tunnels, sites, roll-ups: reported by the integration but not devices (see intobjects.py)
+        objects = s.scalars(select(IntegrationObject).where(IntegrationObject.integration_id == iid)
+                            .options(selectinload(IntegrationObject.site))
+                            .order_by(IntegrationObject.kind, IntegrationObject.name).limit(5000)).all()
     data: dict[str, Any] = integ.data or {}
     ts = data.get("ts")
-    counts = {k: sum(1 for d in devices if d.status == k) for k in ("up", "warn", "down", "off", "unknown")}
+    counts = {k: sum(1 for d in [*devices, *objects] if d.status == k) for k in ("up", "warn", "down", "off", "unknown")}
+    from .intobjects import kind_label
     ctx: dict[str, Any] = {"integ": integ, "cls": REGISTRY.get(integ.kind), "data": data, "devices": devices, "counts": counts,
+                           "objects": objects, "object_kind_label": kind_label, "total_reported": len(devices) + len(objects),
                            "data_ts": datetime.fromisoformat(ts.rstrip("Z")) if ts else None, "nav_iid": iid,
                            "device_by_ext": {d.external_id: d for d in devices},
                            "snmp_merged": sum(1 for d in devices if d.source in ("snmp", "ping"))}
@@ -57,6 +63,7 @@ def integration_overview(request: Request, iid: int, tab: str = "overview"):
         ctx.update(tabs=tabs, tab=tab if tab in dict(tabs) else "overview")
         if ctx["tab"] != "overview":
             ctx["devices"] = [d for d in devices if (d.extra or {}).get("product") == ctx["tab"]]
+            ctx["objects"] = [o for o in objects if (o.extra or {}).get("product") == ctx["tab"]]
         if ctx["tab"] == "ai":
             from ..integrations.zscaler_ai_control import ACTIONS as AI_ACTIONS
             me = getattr(request.state, "user", None)
@@ -72,7 +79,7 @@ def integration_overview(request: Request, iid: int, tab: str = "overview"):
         ctx.update(tabs=tabs, tab=tab if tab in dict(tabs) else "overview", zs_admin=bool(me and me.role == "admin"),
                    zs_control=bool(cfg.get("allow_control")), zs_actions=ZSAI_ACTIONS)
         if ctx["tab"] != "overview":
-            ctx["devices"] = []
+            ctx["devices"] = ctx["objects"] = []
     elif integ.kind == "starlink":
         from ..integrations.starlink import ACTIONS as SL_ACTIONS
         from .starlink import control_problem
@@ -92,4 +99,5 @@ def integration_overview(request: Request, iid: int, tab: str = "overview"):
         ctx.update(tabs=tabs, tab=tab if tab in dict(tabs) else "overview", sse=True)
         if ctx["tab"] != "overview":
             ctx["devices"] = [d for d in devices if (d.extra or {}).get("product") == ctx["tab"]]
+            ctx["objects"] = [o for o in objects if (o.extra or {}).get("product") == ctx["tab"]]
     return render(request, "integration_view.html", ctx)
