@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import selectinload
 
-from . import events
+from . import events, maplayout
 from .app import flash
 from .models import Device, Event, Neighbor, Port, Sensor
 from .topology import build_map, norm_port, set_isp_names, set_wan_port, wan_port_ids
@@ -154,8 +154,10 @@ def map_data(request: Request, site: str = "", external: str = "", all: str = ""
     ``clients`` adds UniFi clients on their AP (with signal and band) or switch port.
     """
     with st(request).db.session() as s:
-        return build_map(s, site=site, external=bool(external), show_all=bool(all), hide_aps=bool(hide_aps),
-                         clients=bool(clients))
+        out = build_map(s, site=site, external=bool(external), show_all=bool(all), hide_aps=bool(hide_aps),
+                        clients=bool(clients))
+        out["layout"] = maplayout.for_client(s, "net", site, request.state.user)
+        return out
 
 
 @router.post("/map/links")
@@ -226,7 +228,9 @@ def map_l3_data(request: Request, site: str = "", hosts: str = ""):
     """Subnets and the routed interfaces on them, for the Layer 3 map under the network map (see layers.py)."""
     from .layers import build_l3
     with st(request).db.session() as s:
-        return build_l3(s, site=site, hosts=bool(hosts))
+        out = build_l3(s, site=site, hosts=bool(hosts))
+        out["layout"] = maplayout.for_client(s, "l3", site, request.state.user)
+        return out
 
 
 @router.get("/ui/map/l2", include_in_schema=False)
@@ -234,4 +238,75 @@ def map_l2_data(request: Request, site: str = "", clients: str = ""):
     """VLANs and the devices on each, for the Layer 2 map under the network map (see layers.py)."""
     from .layers import build_l2
     with st(request).db.session() as s:
-        return build_l2(s, site=site, clients=bool(clients))
+        out = build_l2(s, site=site, clients=bool(clients))
+        out["layout"] = maplayout.for_client(s, "l2", site, request.state.user)
+        return out
+
+
+async def _layout_body(request: Request) -> tuple[dict, str, str] | JSONResponse:
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"detail": "Expected JSON"}, status_code=400)
+    if not isinstance(body, dict) or body.get("map") not in maplayout.MAPS:
+        return JSONResponse({"detail": "Unknown map"}, status_code=400)
+    return body, body["map"], str(body.get("site") or "")
+
+
+LOCKED = {"detail": "This map's layout is locked. Unlock it to make changes."}
+
+
+@router.post("/ui/map/layout", include_in_schema=False)
+async def map_layout_save(request: Request):
+    """Save the shared layout (admins; the middleware refuses viewers). JSON: {map, site, pos?: {id: [x, y]},
+    replace?: bool, labels?: {id: text|null}, icons?: {id: name|null}}. Positions merge unless ``replace``."""
+    got = await _layout_body(request)
+    if isinstance(got, JSONResponse):
+        return got
+    body, m, site = got
+    with st(request).db.session() as s:
+        try:
+            maplayout.update(s, m, site, _who(request), pos=body.get("pos"), replace=bool(body.get("replace")),
+                             labels=body.get("labels"), icons=body.get("icons"))
+        except maplayout.Locked:
+            return JSONResponse(LOCKED, status_code=409)
+        if body.get("labels") is not None or body.get("icons") is not None or body.get("replace"):
+            what = "re-arranged" if body.get("replace") else "customised"
+            events.log(s, "config", f"{maplayout.describe(m, site)} {what} by {_who(request)}", "info", username=_who(request))
+        return maplayout.for_client(s, m, site, request.state.user)
+
+
+@router.post("/ui/map/layout/lock", include_in_schema=False)
+async def map_layout_lock(request: Request):
+    """Lock or unlock a map's layout: JSON {map, site, locked: bool, pos?}. Positions sent with a lock are saved first,
+    so what's on screen is exactly what gets locked."""
+    got = await _layout_body(request)
+    if isinstance(got, JSONResponse):
+        return got
+    body, m, site = got
+    locked = bool(body.get("locked"))
+    with st(request).db.session() as s:
+        row = maplayout.get(s, m, site)
+        if locked and body.get("pos") is not None and not (row and row.locked):
+            maplayout.update(s, m, site, _who(request), pos=body.get("pos"))
+        maplayout.set_locked(s, m, site, _who(request), locked)
+        events.log(s, "config", f"{maplayout.describe(m, site)} layout {'locked' if locked else 'unlocked'} by {_who(request)}",
+                   "info", username=_who(request))
+        return maplayout.for_client(s, m, site, request.state.user)
+
+
+@router.post("/ui/map/layout/reset", include_in_schema=False)
+async def map_layout_reset(request: Request):
+    """Forget a map's saved positions, labels and icons (refused while locked)."""
+    got = await _layout_body(request)
+    if isinstance(got, JSONResponse):
+        return got
+    _, m, site = got
+    with st(request).db.session() as s:
+        try:
+            maplayout.reset(s, m, site)
+        except maplayout.Locked:
+            return JSONResponse(LOCKED, status_code=409)
+        events.log(s, "config", f"{maplayout.describe(m, site)} layout reset by {_who(request)}", "info", username=_who(request))
+    with st(request).db.session() as s:
+        return maplayout.for_client(s, m, site, request.state.user)

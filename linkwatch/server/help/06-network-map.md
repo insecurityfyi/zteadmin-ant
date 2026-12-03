@@ -27,7 +27,29 @@ its tooltip.
 - **ISP circles.** Each gateway WAN runs to a circle for its ISP, with the WAN's speed and live throughput. WANs on
   the same ISP share a circle.
 
-Drag nodes to arrange them; positions are remembered. Scroll or pinch to zoom. Pick a **Site** to draw one site.
+Drag nodes to arrange them. Scroll or pinch to zoom. Pick a **Site** to draw one site.
+
+## Arranging, customising and locking the map
+
+The arrangement is saved on the server, so the map looks the same in every browser, on the dashboard's network map
+widget and for every user. Each site filter (and **All sites**) has its own arrangement.
+
+- **Admins** arrange the shared layout: drag a node and it stays there for everyone. **Re-arrange** lays the whole
+  map out again and saves that.
+- **Customise** (admins) turns the next clicks into edits: click a device to give it your own **label** on the map
+  (for example *Core switch* instead of *usw-pro-48-7f3a*) or a different **icon** (router, switch, firewall,
+  access point, server, hypervisor, storage, printer, camera, power, Zscaler...). **Use defaults** goes back to the
+  device's name and the icon for its type. Press **Done** to go back to clicking through to devices.
+- **Lock layout** (admins) saves exactly what's on screen and freezes it: nodes can't be dragged, **Re-arrange** and
+  **Customise** are off, and the server refuses changes until an admin presses **Unlock layout**. The note next to
+  the buttons says who locked it and when. Zooming, panning, **Fit** and clicking through to a device still work.
+  Locking and unlocking are written to the event log.
+- **Viewers** see the shared layout. While it isn't locked they can drag nodes for themselves; those moves stay in
+  their own browser and don't change anyone else's map.
+
+New devices that appear after a layout was saved are placed automatically around the saved ones (and added to the layout the next time an admin opens the map, while
+the layout is unlocked). The Layer 2 and Layer 3 maps below have the same saved arrangement and **Lock layout**
+button, each on its own.
 
 ## Show clients
 
@@ -77,7 +99,8 @@ connect to the VLANs they route, access points to the VLANs their clients are on
 address. Tick **Show clients** to add clients. VLANs come from SNMP (Q-BRIDGE-MIB or Cisco VTP), firewall VLAN
 interfaces and UniFi.
 
-Both layer views have **Fit** (zoom to show everything) and **Re-arrange** (lay the bubbles out again).
+Both layer views have **Fit** (zoom to show everything), **Re-arrange** (lay the bubbles out again) and, for admins,
+**Lock layout**; their arrangement is saved for everyone like the network map's.
 
 ## Nothing on the map?
 

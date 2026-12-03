@@ -116,7 +116,8 @@ def test_map_merges_places_api_devices_and_shows_speeds_and_wans(logged_in, app)
     assert sorted(n["name"] for n in m["nodes"] if n.get("isp")) == ["Brightspeed Fiber", "LTE"]
     assert len([l for l in m["links"] if l["target"] == "isp:brightspeed-fiber"]) == 2
     # a site filter keeps the ISPs out when no gateway is in view
-    assert logged_in.get("/ui/map?site=Nowhere").json() == {"nodes": [], "links": []}
+    empty = logged_in.get("/ui/map?site=Nowhere").json()
+    assert (empty["nodes"], empty["links"]) == ([], [])
 
 
 def test_marked_port_goes_to_the_internet_and_hand_drawn_links(logged_in, app):
