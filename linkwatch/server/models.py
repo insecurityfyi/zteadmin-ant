@@ -144,6 +144,23 @@ class User(Base):
     dashboard: Mapped[list | None] = mapped_column(JSON)            # widget layout; None = the site default
 
 
+class MapLayout(Base):
+    """A shared, saved arrangement of one map (network, Layer 2 or Layer 3) for one site filter ("" = all sites):
+    node positions, and on the network map custom labels and icons. Admins edit it; a locked layout can't be moved,
+    re-arranged or reset until an admin unlocks it. See maplayout.py."""
+    __tablename__ = "map_layouts"
+    __table_args__ = (UniqueConstraint("map", "site", name="uq_map_layout"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    map: Mapped[str] = mapped_column(String(8))                     # net | l2 | l3
+    site: Mapped[str] = mapped_column(String(120), default="")
+    data: Mapped[dict | None] = mapped_column(JSON)                 # {"pos": {id: [x, y]}, "labels": {id: str}, "icons": {id: str}}
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    locked_by: Mapped[str | None] = mapped_column(String(64))
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updated_by: Mapped[str | None] = mapped_column(String(64))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class AuditEvent(Base):
     """Who did what: sign-ins and every change made in the web UI."""
     __tablename__ = "audit_events"

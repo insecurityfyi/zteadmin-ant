@@ -69,6 +69,8 @@
   }
   const fmtBps = v => { const u = ["b/s", "kb/s", "Mb/s", "Gb/s", "Tb/s"]; let i = 0; while (v >= 1000 && i < 4) { v /= 1000; i++; } return (v < 10 && i ? v.toFixed(1) : Math.round(v)) + " " + u[i]; };
   const KEY = "lw-map-pos";
+  // icons an admin can pick for a node (Customise); keep in step with ICONS in maplayout.py
+  const ICONS = ["Router", "Switch", "Firewall", "Wireless", "Server", "Hypervisor", "Storage", "Printer", "Camera", "Power", "Network", "Zscaler"];
 
   // Clients ("Show clients") are not part of the force layout: they sit in rings around their AP or switch and move with it.
   function placeClients(all, links) {
@@ -92,7 +94,7 @@
     });
   }
 
-  function layout(all, links, W, H, iterations, keep) {
+  function layout(all, links, W, H, iterations, saved) {
     const nodes = all.filter(n => !n.client);
     // room for the ring of clients round each AP or switch (see placeClients)
     const kidCount = {};
@@ -101,10 +103,8 @@
     nodes.forEach(n => { n._rad = rad(n); });
     links = links.filter(l => !l.client);
     const byId = new Map(nodes.map(n => [n.id, n]));
-    let saved = {};
-    try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { saved = {}; }
     nodes.forEach((n, i) => {
-      const s = keep && saved[n.id];
+      const s = saved[n.id];
       if (s) { n.x = s[0]; n.y = s[1]; n.fixed = true; }
       else if (n.isp) { n.x = W / 2 + (i % 5 - 2) * 140; n.y = 50; }
       else { const a = 2 * Math.PI * i / Math.max(1, nodes.length); n.x = W / 2 + Math.cos(a) * W / 3 + Math.random() * 20; n.y = H / 2 + Math.sin(a) * H / 3 + Math.random() * 20; }
@@ -165,6 +165,10 @@
     try { const r = await fetch(svg.dataset.src, { credentials: "same-origin" }); data = await r.json(); }
     catch (e) { svg.outerHTML = '<div class="empty-state"><p>Could not load the map.</p></div>'; return; }
     if (!data.nodes.length) { svg.hidden = true; document.getElementById("map-empty").hidden = false; return; }
+    // the shared layout (positions, labels, icons, lock) saved on the server; see static/maplayout.js
+    const ML = window.LWMapLayout ? LWMapLayout.create(data.layout, KEY) : null;
+    const host = svg.parentElement;
+    let customising = false;
     const W = svg.clientWidth || 1000, H = svg.clientHeight || 700;
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     const view = { x: 0, y: 0, s: 1 };
@@ -181,7 +185,7 @@
 
     function draw(keep) {
       gl.replaceChildren(); gn.replaceChildren();
-      const L = layout(data.nodes, data.links, W, H, keep ? 120 : 400, keep);
+      const L = layout(data.nodes, data.links, W, H, keep ? 120 : 400, keep && ML ? ML.positions() : {});
       placeClients(data.nodes, data.links);
       const byId = new Map(data.nodes.map(n => [n.id, n]));
       // links between the same two nodes (three WANs to the Internet, a LAG) fan out as curves
@@ -258,19 +262,20 @@
         } else {
           r = el("circle", { r: 23, fill: NOC.panel, stroke: col, "stroke-width": 2.5, filter: ext ? "" : "url(#noc-glow)",
             "stroke-dasharray": ext ? "4 3" : "" }, g);
-          el("circle", { r: 18, fill: ROLE[n.ap ? "Wireless" : n.type] || "#56677a", opacity: 0.2 }, g);
+          el("circle", { r: 18, fill: ROLE[(ML && ML.icon(n.id)) || (n.ap ? "Wireless" : n.type)] || "#56677a", opacity: 0.2 }, g);
           if (ext) {
             const q = el("text", { "text-anchor": "middle", y: 5, "font-size": 14, "font-weight": 600, fill: NOC.mute, "font-family": css("--mono") }, g);
             q.textContent = "?";
-          } else if (n.type === "Zscaler") {
+          } else if ((ML && ML.icon(n.id)) === "Zscaler" || (!(ML && ML.icon(n.id)) && n.type === "Zscaler")) {
             zsMark(g, 1.3);
           } else {
-            glyph(g, GLYPH[n.ap ? "Wireless" : n.type] || GLYPH.Network, NOC.ink, 1.05);
+            glyph(g, GLYPH[(ML && ML.icon(n.id)) || (n.ap ? "Wireless" : n.type)] || GLYPH.Network, NOC.ink, 1.05);
           }
         }
         const lbl = el("text", { "text-anchor": "middle", y: labelY, "font-size": n.client ? 9.5 : 12, fill: n.client ? "#a9bccd" : NOC.ink, "font-family": css("--body"), "font-weight": n.client ? 500 : 600 }, g);
         const maxLen = n.client ? 13 : 24;
-        lbl.textContent = n.name.length > maxLen ? n.name.slice(0, maxLen - 1) + "…" : n.name;
+        const shown = (!n.client && !n.isp && ML && ML.label(n.id)) || n.name;      // an admin's own label for the node
+        lbl.textContent = shown.length > maxLen ? shown.slice(0, maxLen - 1) + "…" : shown;
         if (n.client) {
           const lk = data.links.find(l => l.target === n.id);
           const txt = lk && !lk.wired ? [lk.rssi != null ? Math.round(lk.rssi) + " dBm" : "", BAND_SHORT[lk.band] || lk.band || ""].filter(Boolean).join(" · ") : (lk && lk.a_port) || "wired";
@@ -285,7 +290,8 @@
           c.textContent = subText.length > 30 ? subText.slice(0, 29) + "…" : subText;
         }
         const t = el("title", {}, g); t.textContent = n.client ? `${n.name}\n${n.wired ? "Wired" : "Wi-Fi"} client${n.ip ? " · " + n.ip : ""}${n.platform ? "\n" + n.platform : ""}${n.kind_hint ? " · " + n.kind_hint : ""}${n.mac ? "\n" + n.mac : ""}${n.private ? "\nRandomised (private) MAC: may reappear under another address" : ""}` : n.isp ? `${n.name}\nInternet provider${n.named ? "" : " (name it under the map)"}${n.starlink ? "\nStarlink dish: " + n.starlink.tip + "\nClick for the dish page" : ""}` : `${n.name}\n${n.ap ? "Access point" : (n.type || "")}${n.ip ? " · " + n.ip : ""}${n.site ? " · " + n.site : ""}\n${n.status}${n.ap && n.clients != null ? " · " + n.clients + " clients" : ""}` +
-          (n.merged && n.merged.length ? "\nSeen as: " + n.merged.map(m => m.name + " (" + m.source + ")").join(", ") : "");
+          (n.merged && n.merged.length ? "\nSeen as: " + n.merged.map(m => m.name + " (" + m.source + ")").join(", ") : "") +
+          (shown !== n.name ? "\nLabelled \"" + shown + "\" on this map" : "");
         if (String(n.id) === svg.dataset.focus) r.setAttribute("stroke-width", 5);
         return { n, g };
       });
@@ -317,19 +323,41 @@
           ev.stopPropagation(); g.setPointerCapture(ev.pointerId); moved = false;
           const start = { x: ev.clientX, y: ev.clientY, nx: n.x, ny: n.y };
           const move = e => { const dx = (e.clientX - start.x) / view.s * (W / svg.clientWidth), dy = (e.clientY - start.y) / view.s * (H / svg.clientHeight);
-            if (Math.abs(dx) + Math.abs(dy) > 3) moved = true; n.x = start.nx + dx; n.y = start.ny + dy; n.fixed = true;
+            if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+            if (ML && ML.locked()) return;      // a locked layout stays put; a click still opens the device
+            n.x = start.nx + dx; n.y = start.ny + dy; n.fixed = true;
             if (n.client && n._parent) { n._dx = n.x - n._parent.x; n._dy = n.y - n._parent.y; }
             else data.nodes.forEach(c => { if (c._parent === n) { c.x = n.x + c._dx; c.y = n.y + c._dy; } });
             place(); };
-          const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up); save();
+          const up = () => { g.removeEventListener("pointermove", move); g.removeEventListener("pointerup", up);
+            if (moved && !(ML && ML.locked())) savePos(n.client && n._parent ? n._parent : n);
+            if (!moved && customising && !n.client && !n.isp) { edit(n); return; }
             if (!moved && typeof n.id === "number") location.href = "/devices/" + n.id + "?tab=neighbours";
             else if (!moved && n.href) location.href = n.href; };
           g.addEventListener("pointermove", move); g.addEventListener("pointerup", up);
         });
       });
-      save();
+      persist(keep);
     }
-    function save() { try { const pos = {}; data.nodes.forEach(n => { if (!n.client) pos[n.id] = [Math.round(n.x), Math.round(n.y)]; }); localStorage.setItem(KEY, JSON.stringify(pos)); } catch (e) { /* storage blocked */ } }
+    const positions = () => { const pos = {}; data.nodes.forEach(n => { if (!n.client) pos[n.id] = [Math.round(n.x), Math.round(n.y)]; }); return pos; };
+    function savePos(n) { if (ML) ML.savePos({ [n.id]: [Math.round(n.x), Math.round(n.y)] }); }
+    // after a draw: an admin saves nodes the shared layout doesn't have yet (all of them after Re-arrange);
+    // anyone else keeps the arrangement in this browser. Nothing is saved while the layout is locked.
+    function persist(keep) {
+      if (!ML || ML.locked()) return;
+      const pos = positions();
+      if (!keep) { ML.savePos(pos, true); return; }
+      if (!ML.shared()) { ML.savePos(pos); return; }
+      const miss = ML.missing(Object.keys(pos));
+      if (miss.length) ML.savePos(Object.fromEntries(miss.map(id => [id, pos[id]])));
+    }
+    function edit(n) {
+      const r = svg.getBoundingClientRect(), hr = host.getBoundingClientRect();
+      const sx = r.left - hr.left + (n.x * view.s + view.x) * r.width / W, sy = r.top - hr.top + (n.y * view.s + view.y) * r.height / H;
+      LWMapLayout.editor(host, { name: n.name, label: ML.label(n.id), icon: ML.icon(n.id), icons: ICONS, x: sx, y: sy,
+        autoIcon: n.ap ? "Access point" : (GLYPH[n.type] || n.type === "Zscaler" ? n.type : "Network"),
+        save: async (label, icon) => { const ok = await ML.saveCustom(n.id, label, icon); if (ok) { draw(true); } return ok; } });
+    }
     function fit() {
       const xs = data.nodes.map(n => n.x), ys = data.nodes.map(n => n.y);
       const minX = Math.min(...xs) - 60, maxX = Math.max(...xs) + 60, minY = Math.min(...ys) - 50, maxY = Math.max(...ys) + 60;
@@ -346,7 +374,16 @@
       window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
     });
     document.getElementById("map-fit")?.addEventListener("click", fit);
-    document.getElementById("map-relayout")?.addEventListener("click", () => { data.nodes.forEach(n => { n.fixed = false; }); try { localStorage.removeItem(KEY); } catch (e) { /* */ } draw(false); fit(); });
+    const relayout = document.getElementById("map-relayout");
+    relayout?.addEventListener("click", () => {
+      if (ML && ML.locked()) return;
+      data.nodes.forEach(n => { n.fixed = false; }); if (ML) ML.clearLocal(); draw(false); fit(); });
+    if (ML) {
+      ML.toolbar(document.getElementById("map-actions"), { positions, relayout,
+        customise: on => { customising = on; svg.style.cursor = on ? "crosshair" : "grab"; if (!on) host.querySelector(".map-editor")?.remove(); } });
+      // the dashboard widget has no buttons: say when its layout is locked
+      if (!document.getElementById("map-actions") && ML.locked()) svg.setAttribute("aria-label", "Network map (layout locked)");
+    }
   }
   document.addEventListener("DOMContentLoaded", init);
 })();

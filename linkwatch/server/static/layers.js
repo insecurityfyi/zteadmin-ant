@@ -97,14 +97,28 @@
     let data = null;
     const W = () => svg.clientWidth || 1000, H = () => svg.clientHeight || 640;
     const view = { x: 0, y: 0, s: 1 };
-    let root;
+    let root, ML = null;
+    const relayout = panel.querySelector("[data-layer-relayout]");
 
-    function saved() { try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return {}; } }
-    function save() { try { const pos = {}; data.nodes.forEach(n => { pos[n.id] = [Math.round(n.x), Math.round(n.y)]; }); localStorage.setItem(KEY, JSON.stringify(pos)); } catch (e) { /* storage blocked */ } }
+    // the shared, lockable layout saved on the server (static/maplayout.js); viewers' own moves stay in this browser
+    function saved() { return ML ? ML.positions() : {}; }
+    const positions = () => { const pos = {}; data.nodes.forEach(n => { pos[n.id] = [Math.round(n.x), Math.round(n.y)]; }); return pos; };
+    function persist(keep) {
+      if (!ML || ML.locked()) return;
+      const pos = positions();
+      if (!keep) { ML.savePos(pos, true); return; }
+      if (!ML.shared()) { ML.savePos(pos); return; }
+      const miss = ML.missing(Object.keys(pos));
+      if (miss.length) ML.savePos(Object.fromEntries(miss.map(id => [id, pos[id]])));
+    }
 
     async function load() {
       try { const r = await fetch(svg.dataset.src + opts(), { credentials: "same-origin" }); data = await r.json(); }
       catch (e) { svg.replaceChildren(); text(svg, W() / 2, 60, "Could not load this map.", { fill: NOC.mute }); return; }
+      if (!ML && window.LWMapLayout) {
+        ML = LWMapLayout.create(data.layout, KEY);
+        ML.toolbar(panel.querySelector(".ph .actions"), { positions, relayout });
+      }
       const none = !data.nodes.length;
       svg.hidden = none; empty.hidden = !none;
       if (!none) draw(true);
@@ -181,7 +195,9 @@
       });
       place();
       apply();
-      if (!keep || !Object.keys(saved()).length) fit();
+      const hadSaved = Object.keys(saved()).length;
+      persist(keep);
+      if (!keep || !hadSaved) fit();
     }
 
     function apply() { if (root) root.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.s})`); }
@@ -192,11 +208,13 @@
       g.addEventListener("pointermove", e => {
         if (!start) return; const p = pt(e);
         if (!moved && Math.hypot(p.x - start.x, p.y - start.y) < 4) return;
-        moved = true; n.x = (p.x - view.x) / view.s; n.y = (p.y - view.y) / view.s; n.fixed = true; place();
+        moved = true;
+        if (ML && ML.locked()) return;       // a locked layout stays put
+        n.x = (p.x - view.x) / view.s; n.y = (p.y - view.y) / view.s; n.fixed = true; place();
       });
       g.addEventListener("pointerup", () => {
         if (!start) return; start = null;
-        if (moved) save();
+        if (moved && ML && !ML.locked()) ML.savePos({ [n.id]: [Math.round(n.x), Math.round(n.y)] });
         else if (n.kind === "device" && /^\d+$/.test(String(n.id))) window.location.href = `/devices/${n.id}`;
       });
     }
@@ -217,8 +235,9 @@
       view.x = p.x - (p.x - view.x) * (s / view.s); view.y = p.y - (p.y - view.y) * (s / view.s); view.s = s; apply();
     }, { passive: false });
     panel.querySelector("[data-layer-fit]").addEventListener("click", fit);
-    panel.querySelector("[data-layer-relayout]").addEventListener("click", () => {
-      try { localStorage.removeItem(KEY); } catch (e) { /* storage blocked */ }
+    relayout.addEventListener("click", () => {
+      if (ML && ML.locked()) return;
+      if (ML) ML.clearLocal();
       if (data) { data.nodes.forEach(n => { n.fixed = false; }); draw(false); }
     });
     panel.querySelectorAll("[data-layer-opt]").forEach(i => {
