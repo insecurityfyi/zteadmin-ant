@@ -1,7 +1,7 @@
 ---
 title: AI assistant
 summary: Ask questions about the network in plain English, answered by your own self-hosted model, read-only, with secrets kept out and every question logged.
-keywords: ai, assistant, llm, chat, ollama, open webui, openwebui, self-hosted, local model, qwen, llama, ask, question, why is it slow, natural language, api key, endpoint, redaction, question log, a1s1
+keywords: insights, digest, lessons, learn, baseline, normal, memory, remember, thumbs, qwen3.5, local model, linkwatch-ollama, ai, assistant, llm, chat, ollama, open webui, openwebui, self-hosted, local model, qwen, llama, ask, question, why is it slow, natural language, api key, endpoint, redaction, question log, a1s1
 ---
 # AI assistant
 
@@ -36,6 +36,26 @@ model is checked first: anything that looks like a secret is removed, and so is 
 That includes the question itself, if someone pastes a password into it. The answer shows how many secrets were kept
 out.
 
+## What it has learned
+
+**Assistant > What it has learned** shows how the assistant learns from your telemetry. The model itself isn't
+retrained. Instead:
+
+- **What's normal**: each path probe's usual latency by hour of day and its usual loss, and each ISP's usual speed
+  test results, worked out from history. The assistant checks these before calling something slow.
+- **Digests**: every hour the model summarises what happened (new alerts, unusual path latency or loss, route
+  changes, slow speed tests, failing integrations). A quiet hour is noted without using the model. Once a day it
+  writes a **daily digest**.
+- **Lessons**: the daily digest can propose up to three recurring patterns, such as "Atlanta latency rises every
+  weekday morning". Each shows how many days it was found. Admins **Confirm** the right ones, and the assistant then
+  reads them before every answer. **Reject** removes one for good.
+- **Notes**: admins can add things to remember, such as which ISP a site uses or planned work. The assistant reads
+  them before every answer.
+- **👍 and 👎** under an answer: a helpful answer is remembered and can be found later. A wrong one is left out of
+  what the assistant sees next in that conversation.
+
+Search box: finds anything in the digests, lessons, notes and helpful answers.
+
 ## Setting it up
 
 Admins connect the model under **Settings > AI assistant**:
@@ -47,7 +67,13 @@ Admins connect the model under **Settings > AI assistant**:
 | Model | Press **Test connection** to list the models offered, then pick one. `qwen2.5:7b` or `llama3.1:8b` work well. |
 | Who can use it | Everyone who can sign in, or administrators only |
 | Timeout, lookups per question | How long one model call may take, and how many rounds of lookups it may make |
+| Let reasoning models think | Off by default: Qwen 3.5 answers better with it, but several times slower without a GPU. |
+| Learning from telemetry | Digests on or off, how often, and the hour (UTC) of the daily digest. |
 | Built-in tool calling | Leave on. Turn off only if answers ignore the data: the lookups are then described in the prompt. |
+
+To run the model on the VisCon1 server itself, an admin runs `deploy/enable-local-llm.sh` there once (it installs
+Ollama with `qwen3.5:4b` in its own container, capped at 6 GB of memory), then enters the endpoint
+`http://linkwatch-ollama:11434/v1` with no API key.
 
 Tick **Turn the assistant on** and save. Public AI services such as OpenAI or Anthropic are refused, and plain
 `http://` works only for addresses on your own network. The full walkthrough for Open WebUI, including the API key,

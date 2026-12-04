@@ -160,6 +160,8 @@ def prune_audit(app_state) -> None:
         s.execute(delete(Event).where(Event.at < utcnow() - timedelta(days=180)))
         from .assistant import Settings as AssistantSettings, prune as prune_assistant
         prune_assistant(s, AssistantSettings.load(s, app_state.vault).log_days)
+        from .assistant_learn import prune as prune_learned
+        prune_learned(s)
 
 
 async def background(app_state) -> None:
@@ -181,6 +183,10 @@ async def background(app_state) -> None:
                 await asyncio.to_thread(run_server_integration, app_state, iid)
             await asyncio.to_thread(check_pollers, app_state)
             await asyncio.to_thread(run_scheduled_discovery, app_state)
+            from .assistant_learn import tick as assistant_digest      # hourly and daily telemetry digests
+            done = await assistant_digest(app_state)
+            if done:
+                log.info("Assistant: %s", done)
             if now - last_isp >= 600:       # WAN public addresses -> ISP names, cached (see isp.py)
                 last_isp = now
                 from .isp import refresh_job

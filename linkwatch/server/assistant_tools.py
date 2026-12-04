@@ -566,3 +566,7 @@ def snapshot(s: Session, ctx: Context, detail: bool = False) -> dict[str, Any]:
         out["device_types"] = dict(s.execute(select(Device.type, func.count(Device.id)).group_by(Device.type)).all())
         out["sites"] = [n for n in s.scalars(select(Site.name).order_by(Site.name).limit(40))]
     return out
+
+
+# lookups over what the assistant has learned (baselines, digests, lessons, notes) register themselves here
+from . import assistant_learn  # noqa: E402,F401

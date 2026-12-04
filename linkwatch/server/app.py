@@ -49,7 +49,7 @@ def asset_version(static: Path | None = None) -> str:
             h.update(f.relative_to(static).as_posix().encode())
             h.update(f.read_bytes())
     return h.hexdigest()[:10]
-VIEWER_MAY_POST = ("/logout", "/account", "/assistant/ask")   # the assistant only reads; Settings > AI assistant decides who may use it
+VIEWER_MAY_POST = ("/logout", "/account", "/assistant/ask", "/assistant/rate/")   # the assistant only reads; Settings > AI assistant decides who may use it
 
 
 @dataclass
