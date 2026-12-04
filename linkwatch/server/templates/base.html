@@ -37,6 +37,7 @@
 <header class="topbar">
   <a class="brand" href="/" title="{{ app_name }} · {{ app_full_name }}">{{ logo(theme|default('auto'), 26) }}<span>{{ app_name }}</span></a>
   <nav class="menus" aria-label="Sections">
+    {% if nav_ai or admin %}<a class="m ai-nav {{ 'cur' if sec == 'assistant' }}" href="/assistant" title="Ask the AI assistant about your network">{{ ic('assistant') }}<span class="lb">Assistant</span></a>{% endif %}
     <details class="menu {{ 'cur' if sec == 'overview' }}"{% if side and sec == 'overview' %} open{% endif %}><summary>{{ ic('overview') }}<span class="lb">Overview</span></summary><div class="dd">
       <a href="/" {% if nav == 'dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
       <a href="/eventlog" {% if nav == 'eventlog' %}aria-current="page"{% endif %}>Event log</a>
@@ -119,7 +120,6 @@
       <a href="/logs/events?blocked=1">Blocked activity</a>
       {% if admin %}<hr><a href="/admin/nss">Feeds and storage</a>{% endif %}
     </div></details>
-    {% if nav_ai or admin %}<a class="m {{ 'cur' if sec == 'assistant' }}" href="/assistant" title="Ask the AI assistant about your network">{{ ic('assistant') }}<span class="lb">Assistant</span></a>{% endif %}
     {% if side %}<hr class="side-only">
     <a class="m side-only {{ 'cur' if nav == 'pollers' }}" href="/pollers">{{ ic('pollers') }}<span class="lb">Pollers</span></a>
     <a class="m side-only {{ 'cur' if nav in ('settings', 'admin') }}" href="{{ '/admin' if admin else '/settings' }}">{{ ic('settings') }}<span class="lb">{{ 'Administration' if admin else 'Settings' }}</span></a>{% endif %}
