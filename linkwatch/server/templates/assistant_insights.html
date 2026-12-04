@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Assistant insights{% endblock %}
+{% block content %}
+{% set admin = me and me.role == 'admin' %}
+<div class="head"><div><h1>What the assistant has learned</h1><p>The assistant learns from VisCon1's telemetry without retraining the model. It works out what's normal for each path and ISP, {% if cfg.digests %}writes a digest every {{ cfg.digest_minutes }} minutes and a daily one at {{ '%02d'|format(cfg.daily_hour) }}:00 UTC{% else %}can write digests (turned off under Settings){% endif %}, and proposes <b>lessons</b> for an admin to confirm. Confirmed lessons and notes are read before every answer. Everything else can be searched.</p></div>
+  <div class="actions"><a class="btn" href="/assistant">Ask</a>{% if admin %}<a class="btn" href="/settings#assistant">Settings</a>{% endif %}</div></div>
+
+<div class="grid" style="margin-top:16px">
+  <div class="p c12"><form method="get" class="actions" style="justify-content:flex-start">
+    <input type="search" name="q" value="{{ q }}" placeholder="Search memory: a site, probe, device, ISP…" aria-label="Search memory" class="ai-search">
+    <select name="kind" aria-label="Kind" style="width:auto;flex:0 0 auto"><option value="">Everything</option>{% for k, label in [('digest_hour','Hourly digests'),('digest_day','Daily digests'),('lesson','Lessons'),('note','Notes'),('finding','Helpful answers')] %}<option value="{{ k }}" {% if kind == k %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <button class="btn" type="submit">Search</button></form>
+    {% if found is not none %}<div style="margin-top:12px">{% for n in found %}<div class="ai-note"><b>{{ n.title }}</b> <span class="tag">{{ n.kind }}</span>{% if n.kind == 'lesson' %} <span class="tag">{{ n.status }}</span>{% endif %} <span class="dim">{{ n.created_at.strftime('%Y-%m-%d %H:%M') }}</span><div class="body">{{ n.body }}</div></div>{% else %}<p class="dim">Nothing matches.</p>{% endfor %}</div>{% endif %}
+  </div>
+
+  <div class="p c7" id="lessons"><div class="ph"><h2>Lessons</h2><span class="sub">Recurring patterns from the daily digests</span></div>
+    {% for n in lessons %}<div class="ai-note">
+      {% if n.status == 'confirmed' %}<span class="pill up">confirmed</span>{% else %}<span class="pill">proposed</span>{% endif %}
+      {% if n.subject %}<span class="tag">{{ n.subject }}</span>{% endif %} <span class="dim">found on {{ n.seen }} day{{ '' if n.seen == 1 else 's' }} · last {{ n.updated_at.strftime('%Y-%m-%d') }}</span>
+      <div class="body">{{ n.body }}</div>
+      {% if admin %}<div class="actions" style="justify-content:flex-start">
+        {% if n.status != 'confirmed' %}<form class="inline" method="post" action="/assistant/insights/{{ n.id }}/confirm"><button class="btn sm pri" type="submit">Confirm</button></form>{% endif %}
+        <form class="inline" method="post" action="/assistant/insights/{{ n.id }}/reject"><button class="btn sm" type="submit">{{ 'Forget' if n.status == 'confirmed' else 'Reject' }}</button></form></div>{% endif %}
+    </div>{% else %}<p class="dim" style="margin:0">None yet. The daily digest proposes lessons once there's a pattern to see.</p>{% endfor %}
+  </div>
+
+  <div class="p c5" id="notes"><div class="ph"><h2>Notes to remember</h2></div>
+    {% if admin %}<form method="post" action="/assistant/insights/notes" class="stack" style="margin-bottom:12px">
+      <label class="f">Note<input type="text" name="title" required maxlength="200" placeholder="Atlanta's primary ISP is Brightspeed; Spectrum is backup"></label>
+      <div class="row2"><label class="f">Details <span class="help">(optional)</span><textarea name="body" rows="2"></textarea></label>
+        <label class="f">About <span class="help">(optional)</span><input type="text" name="subject" placeholder="probe:Atlanta office"></label></div>
+      <div><button class="btn" type="submit">Remember this</button></div></form>{% endif %}
+    {% for n in notes %}<div class="ai-note"><b>{{ n.title }}</b> <span class="tag">{{ 'helpful answer' if n.kind == 'finding' else 'note' }}</span>
+      <span class="dim">{{ n.author or '' }} · {{ n.created_at.strftime('%Y-%m-%d') }}</span>
+      {% if n.body and n.body != n.title %}<div class="body">{{ n.body[:600] }}{{ '…' if n.body|length > 600 }}</div>{% endif %}
+      {% if admin %}<form class="inline" method="post" action="/assistant/insights/{{ n.id }}/delete"><button class="btn sm danger" type="submit">Delete</button></form>{% endif %}
+    </div>{% else %}<p class="dim" style="margin:0">No notes yet. Answers marked 👍 in the chat appear here too.</p>{% endfor %}
+  </div>
+
+  <div class="p c12" id="baselines"><div class="ph"><h2>What's normal</h2><span class="sub">Last 14 days of path probes; 30 days of speed tests</span></div>
+    {% if baselines %}<div class="scroll"><table><thead><tr><th>Path probe</th><th>From</th><th class="n">Runs</th><th class="n">Typical</th><th class="n">Range (10–90%)</th><th class="n">Typical loss</th><th>By hour (UTC median, ms)</th></tr></thead><tbody>
+    {% for r in baselines %}<tr><td><a href="/probes/{{ r.probe.id }}?poller={{ r.poller_id }}">{{ r.probe.name }}</a></td><td>{{ r.poller }}</td><td class="n">{{ r.b.runs }}</td>
+      <td class="n">{{ r.b.median_ms|round(1) }} ms</td><td class="n">{{ r.b.p10_ms|round(0)|int }}–{{ r.b.p90_ms|round(0)|int }} ms</td>
+      <td class="n">{{ (r.b.typical_loss_pct or 0)|round(1) }}%</td>
+      <td class="mono dim" style="font-size:12px">{% for h, v in r.b.by_hour_utc.items() %}{{ '%02d'|format(h) }}:{{ v|round(0)|int }}{{ ' ' if not loop.last }}{% endfor %}</td></tr>{% endfor %}
+    </tbody></table></div>{% else %}<p class="dim">Not enough path probe history yet.</p>{% endif %}
+    {% if isps %}<div class="scroll" style="margin-top:12px"><table><thead><tr><th>ISP</th><th class="n">Tests</th><th class="n">Typical download</th><th class="n">Slowest 10%</th><th class="n">Typical upload</th><th class="n">Typical ping</th></tr></thead><tbody>
+    {% for name, b in isps.items() %}<tr><td>{{ name }}</td><td class="n">{{ b.tests }}</td><td class="n">{{ (b.median_down_mbps or 0)|round(0)|int }} Mbps</td><td class="n">{{ (b.p10_down_mbps or 0)|round(0)|int }} Mbps</td><td class="n">{{ (b.median_up_mbps or 0)|round(0)|int }} Mbps</td><td class="n">{{ (b.median_ping_ms or 0)|round(0)|int }} ms</td></tr>{% endfor %}
+    </tbody></table></div>{% endif %}
+  </div>
+
+  <div class="p c6" id="daily"><div class="ph"><h2>Daily digests</h2></div>
+    {% for n in days %}<details class="ai-note" {% if loop.first %}open{% endif %}><summary><b>{{ n.period_start.strftime('%a %d %b') }}</b> <span class="dim">to {{ n.period_end.strftime('%a %d %b %H:%M') }} UTC · {{ n.model or '' }}</span></summary><div class="body">{{ n.body }}</div></details>{% else %}<p class="dim" style="margin:0">The first one is written at {{ '%02d'|format(cfg.daily_hour) }}:00 UTC.</p>{% endfor %}
+  </div>
+  <div class="p c6" id="hourly"><div class="ph"><h2>Recent digests</h2><span class="sub">Last 48</span></div>
+    {% for n in hours %}<div class="ai-note"><b>{{ n.period_start.strftime('%d %b %H:%M') }}–{{ n.period_end.strftime('%H:%M') }}</b>{% if not n.model %} <span class="tag">quiet</span>{% endif %}<div class="body {{ 'dim' if not n.model }}">{{ n.body }}</div></div>{% else %}<p class="dim" style="margin:0">None yet.</p>{% endfor %}
+  </div>
+</div>
+{% endblock %}

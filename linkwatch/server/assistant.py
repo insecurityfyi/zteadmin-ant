@@ -31,7 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from .db import get_setting, set_setting
@@ -61,6 +61,10 @@ class Settings:
     access: str = "everyone"    # everyone | admins
     log_days: int = 365
     native_tools: bool = True   # send OpenAI "tools"; off = describe them in the prompt (for models without tool calling)
+    digests: bool = True        # write hourly and daily telemetry digests and propose lessons (assistant_learn.py)
+    digest_minutes: int = 60
+    think: bool = False         # let reasoning models think before answering (better, much slower on a CPU)
+    daily_hour: int = 6         # UTC hour the daily digest covering the previous 24 hours is written
 
     @classmethod
     def load(cls, s: Session, vault) -> "Settings":
@@ -98,8 +102,18 @@ def endpoint_problem(url: str) -> str | None:
     host = parts.hostname.lower().rstrip(".")
     if any(host == h or host.endswith("." + h) for h in CLOUD_HOSTS):
         return f"{host} is a public AI service. The assistant only talks to a model you host yourself."
-    if parts.scheme == "http" and not _local(host):
+    if parts.scheme == "http" and not _local(host) and "." in host:
         return "Use https:// for anything that isn't on this server or a private network, so questions and data are encrypted."
+    return None
+
+
+CLOUD_MODEL = re.compile(r"(^|[-:])cloud($|[-:])", re.I)
+
+
+def model_problem(model: str) -> str | None:
+    """Ollama's cloud models (e.g. gpt-oss:120b-cloud) are run on ollama.com, so they're refused like a cloud API."""
+    if model and CLOUD_MODEL.search(model):
+        return f"{model} is an Ollama cloud model: it runs on ollama.com, not on your server. Pick a local model."
     return None
 
 
@@ -253,8 +267,15 @@ async def chat(settings: Settings, messages: list[dict], tools: list[dict] | Non
     body: dict[str, Any] = {"model": settings.model, "messages": messages, "stream": False, "temperature": 0.2}
     if tools:
         body["tools"] = tools
+    if not settings.think:
+        # Qwen3/3.5 and other reasoning models "think" before answering by default, which is slow on a CPU.
+        # Ollama and vLLM read this; a server that rejects it is retried without.
+        body["reasoning_effort"] = "none"
     try:
         r = await client.post(_url(settings, "/chat/completions"), headers=_headers(settings), json=body)
+        if r.status_code == 400 and "reasoning_effort" in body and "reason" in r.text.lower():
+            body.pop("reasoning_effort")
+            r = await client.post(_url(settings, "/chat/completions"), headers=_headers(settings), json=body)
         r.raise_for_status()
         data = r.json()
     except (httpx.HTTPError, ValueError) as exc:
@@ -264,10 +285,12 @@ async def chat(settings: Settings, messages: list[dict], tools: list[dict] | Non
         raise AssistantError("The model server's answer had no choices: " + json.dumps(data)[:200])
     msg = choices[0].get("message") or {}
     usage = data.get("usage") or {}
-    return {"content": msg.get("content") or "", "tool_calls": msg.get("tool_calls") or [],
+    content = THINK.sub("", msg.get("content") or "").strip()
+    return {"content": content, "tool_calls": msg.get("tool_calls") or [],
             "prompt_tokens": usage.get("prompt_tokens"), "completion_tokens": usage.get("completion_tokens")}
 
 
+THINK = re.compile(r"<think>.*?(</think>|$)", re.S)
 TEXT_CALL = re.compile(r"^\s*(```(?:json)?\s*)?(\{.*\})\s*(```)?\s*$", re.S)
 
 
@@ -317,12 +340,16 @@ where in {app} the person can do it.
 history, find the hop or network where latency or loss starts, and check related alerts, events and integration data \
 (tunnels, Zscaler, firewalls).
 - Loss at a middle hop that doesn't carry through to the target is usually a router rate-limiting replies, not a problem.
+- Before explaining a problem, check what is normal: learned_baselines gives each probe's, device's and ISP's usual \
+range, and search_memory finds earlier digests, lessons and notes about the same thing. Say when something is \
+normal for that time of day.
 - Be concise: lead with the answer, then the evidence as a short list with the numbers. Name devices and probes as \
 {app} does, and link pages using the "url" values the tools return, as Markdown links like [name](/probes/5).
 - Times are UTC. Now is {now} UTC.
 
 Current snapshot:
-{snapshot}"""
+{snapshot}
+{learned}"""
 
 PROMPT_TOOLS = """
 You can call one tool at a time. To call one, reply with only this JSON and nothing else:
@@ -359,15 +386,19 @@ async def answer(state, settings: Settings, question: str, history: list[tuple[s
     from . import assistant_tools as T
     from .. import APP_NAME
 
+    from . import assistant_learn as L
+
     def prep():
         with state.db.session() as s:
             red = Redactor(known_secrets(s, state.vault, settings))
             snap = T.snapshot(s, T.Context(state))
-        return red, snap
+            learned = L.prompt_context(s)
+        return red, snap, learned
 
-    red, snap = await asyncio.to_thread(prep)
+    red, snap, learned = await asyncio.to_thread(prep)
     names = set(T.TOOLS)
-    system = SYSTEM.format(app=APP_NAME, now=utcnow().strftime("%Y-%m-%d %H:%M"), snapshot=red.text(_json(red.data(snap))))
+    system = SYSTEM.format(app=APP_NAME, now=utcnow().strftime("%Y-%m-%d %H:%M"), snapshot=red.text(_json(red.data(snap))),
+                           learned=red.text(learned))
     if not settings.native_tools:
         system += PROMPT_TOOLS.format(tools="\n".join(f"- {t['function']['name']}: {t['function']['description']} "
                                                       f"Arguments: {_json(t['function']['parameters']['properties'])}"
@@ -443,7 +474,8 @@ def recent_count(s: Session, username: str) -> int:
 
 def history(s: Session, conversation: str, username: str, limit: int = 6) -> list[tuple[str, str]]:
     rows = s.scalars(select(AssistantQuery).where(AssistantQuery.conversation == conversation, AssistantQuery.username == username,
-                                                  AssistantQuery.state == "ok")
+                                                  AssistantQuery.state == "ok",
+                                                  or_(AssistantQuery.rating.is_(None), AssistantQuery.rating >= 0))
                      .order_by(AssistantQuery.at.desc()).limit(limit)).all()
     return [(r.question, r.answer or "") for r in reversed(rows)]
 

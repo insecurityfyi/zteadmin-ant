@@ -1,0 +1,29 @@
+# Local model server for the VisCon1 assistant (Ollama), installed only by deploy/enable-local-llm.sh.
+# No published port: only containers on the linkwatch network (the web app) can reach it, at
+# http://linkwatch-ollama:11434/v1. Memory and CPU are capped so the model can never starve VisCon1:
+# if it goes over the cap, only this container restarts. @MEM@, @CPUS@ and @TAG@ are filled in by the script.
+[Unit]
+Description=VisCon1 local model server (Ollama)
+
+[Container]
+ContainerName=linkwatch-ollama
+Image=docker.io/ollama/ollama:@TAG@
+Network=linkwatch.network
+Volume=linkwatch-ollama.volume:/root/.ollama
+# one model, one request at a time, a 16k context (the assistant's lookups need it), kept loaded between questions
+Environment=OLLAMA_CONTEXT_LENGTH=16384
+Environment=OLLAMA_NUM_PARALLEL=1
+Environment=OLLAMA_MAX_LOADED_MODELS=1
+Environment=OLLAMA_KEEP_ALIVE=24h
+Environment=OLLAMA_NOHISTORY=1
+PodmanArgs=--memory=@MEM@ --memory-swap=@MEM@ --cpus=@CPUS@ --pids-limit=1024
+NoNewPrivileges=true
+
+[Service]
+Restart=always
+# the model runs at lower priority than the web app and database
+Nice=10
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

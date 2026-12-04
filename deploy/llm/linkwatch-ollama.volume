@@ -1,0 +1,4 @@
+# Downloaded model weights for linkwatch-ollama (several GB). Kept when the local model is turned off,
+# removed by `enable-local-llm.sh off --purge`.
+[Volume]
+VolumeName=linkwatch-ollama

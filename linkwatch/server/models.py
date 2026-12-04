@@ -702,3 +702,28 @@ class AssistantQuery(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     prompt_tokens: Mapped[int | None] = mapped_column(Integer)
     completion_tokens: Mapped[int | None] = mapped_column(Integer)
+    rating: Mapped[int | None] = mapped_column(Integer)                 # 1 helpful, -1 wrong (the asker's thumbs)
+
+
+class AssistantNote(Base):
+    """What the assistant has learned from the telemetry (see assistant_learn.py), searchable by the model.
+
+    kind: digest_hour | digest_day (summaries the model wrote), lesson (a recurring pattern it proposed from the
+    daily digests; status proposed until an admin confirms or rejects it), note (written by a person: "remember
+    this"), finding (an answer someone marked helpful)."""
+    __tablename__ = "assistant_notes"
+    __table_args__ = (Index("ix_assistant_note_kind", "kind", "created_at"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    kind: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(12), default="active")  # active | proposed | confirmed | rejected
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str | None] = mapped_column(String(120))            # e.g. "probe:Atlanta office", "isp:Brightspeed"
+    author: Mapped[str | None] = mapped_column(String(64))              # None = written automatically
+    model: Mapped[str | None] = mapped_column(String(120))
+    period_start: Mapped[datetime | None] = mapped_column(DateTime)
+    period_end: Mapped[datetime | None] = mapped_column(DateTime)
+    facts: Mapped[dict | None] = mapped_column(JSON)                    # the (redacted) telemetry a digest was written from
+    seen: Mapped[int] = mapped_column(Integer, default=1)               # lessons: how many daily digests found it

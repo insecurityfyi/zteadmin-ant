@@ -17,6 +17,7 @@
     device_history: "device history", list_alerts: "alerts", recent_events: "event log",
     list_path_probes: "path probes", path_probe_detail: "path detail", speed_tests: "speed tests",
     list_pollers: "pollers", list_integrations: "integrations", integration_data: "integration data",
+    learned_baselines: "what's normal", search_memory: "memory",
   };
 
   function esc(s) {
@@ -96,7 +97,15 @@
       el.className = "ai-msg a";
       const secs = q.duration_ms ? (q.duration_ms / 1000).toFixed(1) + " s" : "";
       el.innerHTML = steps(q.tools) + md(q.answer) +
-        `<div class="ai-meta">${esc(q.model || "")}${secs ? " · " + secs : ""}${q.redactions ? " · " + q.redactions + " secret" + (q.redactions === 1 ? "" : "s") + " kept out" : ""}</div>`;
+        `<div class="ai-meta">${esc(q.model || "")}${secs ? " · " + secs : ""}${q.redactions ? " · " + q.redactions + " secret" + (q.redactions === 1 ? "" : "s") + " kept out" : ""}` +
+        ` <span class="ai-rate"><button type="button" class="btn sm${q.rating === 1 ? " on" : ""}" data-rate="1" title="Helpful: remember this answer">👍</button>` +
+        `<button type="button" class="btn sm${q.rating === -1 ? " on" : ""}" data-rate="-1" title="Wrong: leave it out of what the assistant remembers">👎</button></span></div>`;
+      el.querySelectorAll("[data-rate]").forEach(b => b.addEventListener("click", async () => {
+        const want = Number(b.dataset.rate) === q.rating ? 0 : Number(b.dataset.rate);
+        const r = await fetch(`/assistant/rate/${q.id}`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rating: want }) });
+        if (r.ok) { q.rating = want || null; show(el, q); }
+      }));
     }
   }
 

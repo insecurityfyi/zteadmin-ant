@@ -11,7 +11,7 @@ server on **a1s1** (`https://a1s1.perrego.net`), from VisCon1 on **vc1**.
 
 ## What the model can and can't do
 
-The model never gets database access. It gets twelve fixed, **read-only** lookups
+The model never gets database access. It gets fourteen fixed, **read-only** lookups
 (`linkwatch/server/assistant_tools.py`) and chooses which to call:
 
 | Lookup | What it returns |
@@ -21,6 +21,7 @@ The model never gets database access. It gets twelve fixed, **read-only** lookup
 | `list_alerts`, `recent_events` | Alerts and the event log |
 | `list_path_probes`, `path_probe_detail` | Every probe's latest run, and one probe hop by hop with its 24 h and 7 day baseline, route changes and tunnels |
 | `speed_tests`, `list_pollers` | Speed tests per ISP, poller state |
+| `learned_baselines`, `search_memory` | What's normal for a probe, device or ISP; past digests, lessons and notes (see below) |
 | `list_integrations`, `integration_data` | Integration status and their synced data (Zscaler ZIA/ZPA/ZDX/ZCC, FTD devices/tunnels/interfaces/HA, Meraki, UniFi...) |
 
 None of them can change anything, run a test, reach a device or call another service, and none reads an encrypted
@@ -142,6 +143,60 @@ don't use the data, untick **Use the model's built-in tool calling**. As a last 
 Ollama over a private link (WireGuard or an SSH tunnel from vc1 to `127.0.0.1:11434`) with
 `http://<private address>:11434/v1` and no key. **Never** open port 11434 to the internet: Ollama has no
 authentication.
+
+## Running the model on vc1 itself
+
+vc1 (8 cores, 15 GB of RAM, no GPU) can run **qwen3.5:4b** next to VisCon1. The model runs in its own container,
+`linkwatch-ollama`, with hard limits so it can't starve VisCon1:
+
+* **Capped at 6 GB of RAM and 6 of the 8 CPUs**, at a lower priority (`Nice=10`) than the web app and database. If it
+  ever goes over its memory cap, only that container restarts.
+* **No port at all**, on the host or the internet. Only the web app's container can reach it, at
+  `http://linkwatch-ollama:11434/v1`, over the private `linkwatch` network.
+* One model, one request at a time, a 16k context, and the model kept loaded between questions.
+* Ollama's cloud models (`…-cloud`) run on ollama.com, so VisCon1 and the script both refuse them.
+
+It isn't installed by updates. Turn it on once, as aperrego on vc1:
+
+```
+cd ~/zteadmin-ant && git pull --ff-only
+~/zteadmin-ant/deploy/enable-local-llm.sh            # qwen3.5:4b, 6 GB cap; downloads about 3.5 GB
+```
+
+The script pulls Ollama and the model, gets a test answer, checks that the web app can reach it, and prints the
+settings to enter: **Endpoint URL** `http://linkwatch-ollama:11434/v1`, **no API key**, **Model** `qwen3.5:4b`.
+Other commands:
+
+```
+~/zteadmin-ant/deploy/enable-local-llm.sh status                 # memory and CPU use, loaded model
+~/zteadmin-ant/deploy/enable-local-llm.sh qwen3.5:9b --mem 9g    # bigger and slower; leaves about 6 GB for VisCon1
+~/zteadmin-ant/deploy/enable-local-llm.sh off [--purge]          # stop it (--purge deletes the model files)
+```
+
+The script won't set a cap that leaves VisCon1 less than 4 GB. On vc1's CPUs, expect qwen3.5:4b to write roughly
+12 to 20 words a second, so a chat answer with a few lookups takes 20 to 60 seconds. **Let reasoning models think**
+(in Settings) gives better answers but is several times slower without a GPU, so it's off by default. a1s1 can stay
+as a fallback: just point the endpoint back at it.
+
+## How it learns from the telemetry
+
+The model itself isn't retrained. Fine-tuning needs a GPU and tends to bake in stale or wrong patterns. Instead,
+VisCon1 keeps what's learned in its own database, where you can read, confirm and delete it (**Assistant > What it
+has learned**):
+
+| Layer | Made by | Used how |
+| --- | --- | --- |
+| **What's normal** | VisCon1, from history (14 days of path probes by hour of day, devices; 30 days of speed tests per ISP) | `learned_baselines` lookup; digests compare new telemetry against it |
+| **Hourly digests** | The model, from the alerts, events, path deviations, route changes, speed tests and failing integrations since the last digest | Searchable; a quiet hour is noted without calling the model |
+| **Daily digest** | The model, from the day's digests and statistics | Shown to the model on every question |
+| **Lessons** | Proposed by the daily digest (up to 3 a day: recurring patterns tied to a probe, ISP or device), counted each day they're found again | Read before every answer once an admin **confirms** them; rejected ones are never proposed again |
+| **Notes** | People ("Atlanta's primary ISP is Brightspeed") | Read before every answer |
+| **Helpful answers** | 👍 in the chat | Searchable (`search_memory`); 👎 answers are left out of the conversation history |
+
+Digests wait while the server's load is above its CPU count or a question is being answered. Everything sent to the
+model for a digest goes through the same secret redaction as questions. Hourly digests are kept 30 days, daily ones
+about 13 months, and proposed lessons that don't come up again within 60 days are dropped. Digests can be turned
+off, or set to a different interval and daily hour, under **Settings > AI assistant > Learning from telemetry**.
 
 ## Troubleshooting
 
